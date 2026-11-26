@@ -163,8 +163,11 @@ p {
     margin: 0;
 }
 
+/* 1列表示（スマホなど）では「スマホ用」の項目を一番上に出す */
+#configForm > #touchRow { order: -1; }
+
 /* 幅に余裕がある時は2列にして、スクロールなしでウィンドウ内に収める
-   左列：キー〜クリア条件の8項目／右列：オプション6項目 */
+   左列：キー〜クリア条件の8項目／右列：スマホ用＋オプション6項目 */
 @media (min-width: 900px) {
     #configForm {
         max-width: 1120px;
@@ -172,6 +175,7 @@ p {
         grid-template-rows: repeat(8, auto);
         grid-auto-flow: column;
     }
+    #configForm > #touchRow { order: 0; }
 }
 
 /* 高さの低いウィンドウ：余白と文字を詰める */
@@ -251,4 +255,34 @@ p {
         line-height: 1.3;
     }
     .result-buttons { gap: 6px 12px; }
+}
+
+/* 一時停止ボタン（canvasの右上に重ねる） */
+#pauseBtn {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    width: 44px;
+    height: 44px;
+    display: none;
+    z-index: 4;
+    padding: 0;
+    font-size: 20px;
+    line-height: 1;
+    color: #fff;
+    background: rgba(255, 255, 255, 0.15);
+    border: 1px solid rgba(255, 255, 255, 0.5);
+    border-radius: 8px;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+/* プレイ中：タップでのスクロール・ズーム・文字選択・長押しメニューを止める */
+body.playing {
+    touch-action: none;
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
 }

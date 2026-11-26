@@ -22,6 +22,8 @@ let chordEnabled = false; // 同時押し（2レーン同時）を混ぜるか
 let chordRate = 0.2; // 同時押しになる確率（0〜1）
 let allowSameLane = false; // 同じレーンに連続で落ちてくるのを許可するか
 let judgeOffsetPx = 0; // 判定タイミング調整（msを落下距離に換算した値。プラス＝判定を遅らせる）
+let touchMode = false; // タッチ操作（スマホ用）。ONの時はキー設定ではなく選んだレーン数で遊ぶ
+let laneFlash = []; // レーンを押した時の光る残り時間（秒）
 
 const FRAME_BASE = 60; // 速度・アニメーションの基準fps（旧仕様の「1フレームあたり」を秒あたりに換算する）
 
@@ -118,7 +120,7 @@ window.addEventListener('resize', () => {
 // 初期化（イベント登録はここに一本化）
 window.addEventListener('DOMContentLoaded', () => {
     // index.html が古い（新しい設定項目がない）場合は警告して止める
-    const required = ['speedPreview', 'bpmConfig', 'divisionConfig', 'clearComboConfig', 'seConfig', 'resultOverlay', 'comboOpacityConfig', 'autoPlayConfig', 'loadLastBtn', 'chordConfig', 'chordRateConfig', 'sameLaneConfig', 'judgeOffsetConfig'];
+    const required = ['speedPreview', 'bpmConfig', 'divisionConfig', 'clearComboConfig', 'seConfig', 'resultOverlay', 'comboOpacityConfig', 'autoPlayConfig', 'loadLastBtn', 'chordConfig', 'chordRateConfig', 'sameLaneConfig', 'judgeOffsetConfig', 'touchConfig', 'laneCountConfig', 'pauseBtn'];
     const missing = required.filter(id => !document.getElementById(id));
     if (missing.length > 0) {
         const msg = '⚠ index.html が古いバージョンです。script.js と同じ時に渡した最新の index.html に置き換えてください。';
@@ -136,10 +138,16 @@ window.addEventListener('DOMContentLoaded', () => {
     updateLoadLastBtn();
     document.getElementById('resultRetryBtn').onclick = restartGame;
     document.getElementById('resultBackBtn').onclick = backToStartScreen;
+    document.getElementById('pauseBtn').onclick = () => { if (gameStarted && !isPaused) pauseGame(); };
+
+    // タッチ操作の端末（スマホ・タブレット）では最初から「タッチ操作で遊ぶ」をONにしておく
+    if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) {
+        document.getElementById('touchConfig').checked = true;
+    }
 
     // 設定UIの切り替え・プレビュー
     document.querySelectorAll('input[name="intervalMode"], input[name="clearMode"]').forEach(r => r.addEventListener('change', updateConfigUI));
-    ['keyConfig', 'speedConfig', 'intervalConfig', 'bpmConfig', 'divisionConfig', 'clearComboConfig', 'clearScoreConfig', 'comboOpacityConfig', 'chordConfig', 'chordRateConfig', 'judgeOffsetConfig'].forEach(id => document.getElementById(id).addEventListener('input', updateConfigUI));
+    ['keyConfig', 'speedConfig', 'intervalConfig', 'bpmConfig', 'divisionConfig', 'clearComboConfig', 'clearScoreConfig', 'comboOpacityConfig', 'chordConfig', 'chordRateConfig', 'judgeOffsetConfig', 'touchConfig', 'laneCountConfig'].forEach(id => document.getElementById(id).addEventListener('input', updateConfigUI));
     updateConfigUI();
 });
 
@@ -273,6 +281,13 @@ function updateConfigUI() {
     document.getElementById('chordRateConfig').disabled = !chordOn;
     document.getElementById('chordRateRow').style.opacity = chordOn ? 1 : 0.4;
 
+    // 操作方法（タッチ操作ON：キー設定は使わずレーン数を選ぶ／OFF：キー設定の文字数がレーン数）
+    const touchOn = document.getElementById('touchConfig').checked;
+    document.getElementById('keyConfig').disabled = touchOn;
+    document.getElementById('keyConfig').closest('div').style.opacity = touchOn ? 0.4 : 1;
+    document.getElementById('laneCountConfig').disabled = !touchOn;
+    document.getElementById('laneCountRow').style.opacity = touchOn ? 1 : 0.4;
+
     // 入力チェック（エラーがあれば各欄の下に表示）
     validateConfig();
 
@@ -334,11 +349,18 @@ function laneColor(column) {
     return LANE_COLORS[column % LANE_COLORS.length];
 }
 
+const LANE_FLASH_SEC = 0.12; // レーンが光る時間（秒）
+
 // レーン背景を描画
 function drawLanes() {
     for (let i = 0; i < columns; i++) {
         ctx.fillStyle = laneColor(i).lane;
         ctx.fillRect(i * colWidth, 0, colWidth, canvas.height);
+        // 押したレーンを一瞬光らせる
+        if (laneFlash[i] > 0) {
+            ctx.fillStyle = `rgba(255, 255, 255, ${0.25 * laneFlash[i] / LANE_FLASH_SEC})`;
+            ctx.fillRect(i * colWidth, 0, colWidth, canvas.height);
+        }
     }
     // レーンの区切り線
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)';
@@ -479,6 +501,8 @@ function updateGame(now) {
         spawn();
     }
 
+    for (let i = 0; i < columns; i++) laneFlash[i] = Math.max(0, (laneFlash[i] || 0) - dt);
+
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     drawLanes();
 
@@ -517,7 +541,7 @@ function updateGame(now) {
         ctx.save();
         ctx.fillStyle = 'orange';
         ctx.textAlign = 'right';
-        ctx.fillText('AUTO', canvas.width - px(15), px(40));
+        ctx.fillText('AUTO', canvas.width - px(15), 56 + px(25)); // 右上の一時停止ボタンの下
         ctx.restore();
     }
 
@@ -580,8 +604,28 @@ document.addEventListener('keydown', e => {
     if (!gameStarted || e.repeat) return; // キー押しっぱなしの連続入力は無視
     if (autoPlay) return; // オートプレイ中はキー入力で判定しない
     if (!keyMap.hasOwnProperty(e.code)) return;
+    hitLane(keyMap[e.code]);
+});
 
-    const col = keyMap[e.code];
+// タッチ（マウス）入力：タップした位置の横座標でレーンを決める。
+// canvasの下の余白など、canvasの横幅内ならどこをタップしてもOK（指で画面を隠さずに済む）。複数の指で同時押しも可
+document.addEventListener('pointerdown', e => {
+    if (!gameStarted || isPaused || autoPlay) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (e.target.closest && e.target.closest('button')) return; // 一時停止ボタン等はそのまま押せるように
+    const rect = canvas.getBoundingClientRect();
+    const innerW = rect.width - canvas.clientLeft * 2; // 枠線を除いた表示幅
+    const x = (e.clientX - rect.left - canvas.clientLeft) * canvas.width / innerW;
+    if (x < 0 || x >= canvas.width) return;
+    e.preventDefault();
+    hitLane(clamp(Math.floor(x / colWidth), 0, columns - 1));
+});
+// 長押しメニュー（スマホ）を出さない
+document.addEventListener('contextmenu', e => { if (gameStarted) e.preventDefault(); });
+
+// レーンを押した時の判定（キー・タッチ共通）
+function hitLane(col) {
+    laneFlash[col] = LANE_FLASH_SEC;
     for (const obj of fallingObjs) {
         if (!obj.hit && !obj.missed && obj.column === col) {
             // 判定バーから離れすぎているノーツは無視（ミスにしない・ノーツも消費しない）
@@ -591,7 +635,7 @@ document.addEventListener('keydown', e => {
             break;
         }
     }
-});
+}
 
 // 状態リセット（共通）
 function resetState() {
@@ -611,14 +655,16 @@ function resetState() {
     lastCols = [];
     prevCols = [];
     spawnTimer = 0;
+    laneFlash = [];
+    setPlayingUI(false);
     removeStatsChart();
     document.getElementById('pauseMenu').style.display = 'none';
 }
 
 // ===== 前回プレイした設定の保存・反映（クッキー） =====
 const LAST_CONFIG_KEY = 'otimonoLastConfig';
-const SAVED_VALUE_IDS = ['keyConfig', 'speedConfig', 'intervalConfig', 'bpmConfig', 'divisionConfig', 'clearComboConfig', 'clearScoreConfig', 'comboOpacityConfig', 'chordRateConfig', 'judgeOffsetConfig'];
-const SAVED_CHECK_IDS = ['seConfig', 'autoPlayConfig', 'chordConfig', 'sameLaneConfig'];
+const SAVED_VALUE_IDS = ['laneCountConfig', 'keyConfig', 'speedConfig', 'intervalConfig', 'bpmConfig', 'divisionConfig', 'clearComboConfig', 'clearScoreConfig', 'comboOpacityConfig', 'chordRateConfig', 'judgeOffsetConfig'];
+const SAVED_CHECK_IDS = ['touchConfig', 'seConfig', 'autoPlayConfig', 'chordConfig', 'sameLaneConfig'];
 
 // クッキーから値を取り出す（なければ null）
 function readCookie(name) {
@@ -734,7 +780,9 @@ function setFieldError(id, message) {
 // 設定フォーム全体をチェックしてエラー表示を更新。問題なければ { keys } を、あれば null を返す
 function validateConfig() {
     let ok = true;
-    const parsed = parseKeys(document.getElementById('keyConfig').value);
+    const touch = document.getElementById('touchConfig').checked;
+    // タッチ操作の時はキー設定を使わないのでチェックしない
+    const parsed = touch ? { keys: [], error: '' } : parseKeys(document.getElementById('keyConfig').value);
     setFieldError('keyConfig', parsed.error);
     if (parsed.error) ok = false;
     for (const rule of NUMBER_RULES) {
@@ -742,13 +790,19 @@ function validateConfig() {
         setFieldError(rule.id, error);
         if (error) ok = false;
     }
-    return ok ? { keys: parsed.keys } : null;
+    if (!ok) return null;
+    if (touch) {
+        const lanes = clamp(Math.floor(Number(document.getElementById('laneCountConfig').value)) || 4, 1, 8);
+        return { touch: true, keys: [], lanes };
+    }
+    return { touch: false, keys: parsed.keys, lanes: parsed.keys.length };
 }
 
 // 設定フォームから値を読み込む（config: validateConfig() のチェック済みの結果）
 function readConfig(config) {
+    touchMode = config.touch;
     keys = config.keys;
-    columns = keys.length;
+    columns = config.lanes;
     keyMap = {};
     keys.forEach((k, i) => { keyMap['Key' + k] = i; });
 
@@ -828,6 +882,7 @@ function beginPlay() {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     isCountingDown = false;
     gameStarted = true;
+    setPlayingUI(true);
     spawnTimer = initialSpawnTimer();
     startLoop();
 }
@@ -857,10 +912,18 @@ function bpmCountIn() {
     countdownTimers.push(setTimeout(beginPlay, leadMs + 4 * beatMs));
 }
 
+// プレイ中の表示切替（一時停止ボタンの表示、タップでのスクロール・ズーム防止）
+function setPlayingUI(on) {
+    document.body.classList.toggle('playing', on);
+    const btn = document.getElementById('pauseBtn');
+    if (btn) btn.style.display = on ? 'block' : 'none';
+}
+
 // 一時停止処理
 function pauseGame() {
     isPaused = true;
     stopLoop();
+    setPlayingUI(false);
     document.getElementById('pauseMenu').style.display = 'flex';
 }
 
@@ -869,6 +932,7 @@ function resumeGame() {
     if (!isPaused) return;
     isPaused = false;
     document.getElementById('pauseMenu').style.display = 'none';
+    setPlayingUI(true);
     startLoop(); // 生成タイマーの経過時間は保持される
 }
 
@@ -890,6 +954,7 @@ function backToStartScreen() {
 function gameClear() {
     stopLoop();
     gameStarted = false;
+    setPlayingUI(false);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
     document.getElementById('resultScore').textContent = score;
