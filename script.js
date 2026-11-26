@@ -69,6 +69,14 @@ const WIDE_MAX_H = 600; // 横長でこの高さ以下の画面（スマホの�
 const WIDE_LANE_W = 140; // 横に広いレイアウトでの1レーンの目安の幅（px）
 const WIDE_MIN_RATIO = 0.6; // 横に広いレイアウトでの最低の幅（画面幅に対する割合）
 
+const HIT_ZONE_HALF = 80; // 判定範囲の半分の高さ（px）。判定バー中央から上下にこの範囲
+const BAR_FROM_BOTTOM = 100; // 判定バー中央の位置（画面下から・px）
+const WIDE_BAR_FROM_BOTTOM = 60; // 横に広いレイアウトでは画面が低いので、判定バーを下げてノーツが見える距離を稼ぐ
+
+function barFromBottom() {
+    return isWideLayout() ? WIDE_BAR_FROM_BOTTOM : BAR_FROM_BOTTOM;
+}
+
 // 横長で高さが足りない画面か（スマホの横向きなど）
 function isWideLayout() {
     return window.innerWidth > window.innerHeight && window.innerHeight <= WIDE_MAX_H;
@@ -119,8 +127,10 @@ function resizeCanvasVars() {
     }
 
     // 判定ゾーンの計算
-    hitZoneBottom = canvas.height - 20;
-    hitZoneTop = canvas.height - 180;
+    // 判定バーの中央を画面下から barFromBottom() の位置に置き、上下に HIT_ZONE_HALF ずつの判定範囲
+    const barY = canvas.height - barFromBottom();
+    hitZoneBottom = barY + HIT_ZONE_HALF;
+    hitZoneTop = barY - HIT_ZONE_HALF;
     hitZoneHeight = hitZoneBottom - hitZoneTop;
 
     // 判定範囲を3分割
@@ -281,7 +291,7 @@ function measureCanvasHeight() {
 // ノーツが画面上端から判定バー中央に届くまでの時間（ms）
 function travelTimeMs(speed, h) {
     const noteH = Math.max(20, h * 0.025);
-    const dist = (h - 100) + noteH / 2; // ノーツ中心(-noteH/2) → 判定バー中央(h-100)
+    const dist = (h - barFromBottom()) + noteH / 2; // ノーツ中心(-noteH/2) → 判定バー中央
     return dist / (speed * FRAME_BASE) * 1000;
 }
 
@@ -508,7 +518,7 @@ class Falling {
         if (!this.hit && !this.missed && this.y - judgeOffsetPx > hitZoneBottom) {
             this.missed = true;
             registerMiss();
-            judgeTexts.push(new JudgeText(this.x + this.width / 2, hitZoneBottom, 'MISS', 'gray'));
+            judgeTexts.push(new JudgeText(this.x + this.width / 2, Math.min(hitZoneBottom, canvas.height - px(12)), 'MISS', 'gray')); // 判定範囲の下端が画面外でも文字は画面内に
         }
     }
 
@@ -647,16 +657,16 @@ function updateGame(now) {
 
     // スコア・ミス数・コンボ表示
     ctx.fillStyle = 'white';
-    ctx.font = `${px(25)}px sans-serif`;
+    ctx.font = `${px(17)}px sans-serif`;
     ctx.textAlign = 'start';
-    ctx.fillText(`Score: ${score}`, px(15), px(40));
-    ctx.fillText(`Miss: ${missCount}`, px(15), px(70));
-    ctx.fillText(clearMode === 'combo' ? `Combo: ${combo} / ${clearCombo}` : `Combo: ${combo}`, px(15), px(100));
+    ctx.fillText(`Score: ${score}`, px(12), px(26));
+    ctx.fillText(`Miss: ${missCount}`, px(12), px(47));
+    ctx.fillText(clearMode === 'combo' ? `Combo: ${combo} / ${clearCombo}` : `Combo: ${combo}`, px(12), px(68));
     if (autoPlay) {
         ctx.save();
         ctx.fillStyle = 'orange';
         ctx.textAlign = 'right';
-        ctx.fillText('AUTO', canvas.width - px(15), 56 + px(25)); // 右上の一時停止ボタンの下
+        ctx.fillText('AUTO', canvas.width - px(12), 56 + px(17)); // 右上の一時停止ボタンの下
         ctx.restore();
     }
 
@@ -694,7 +704,7 @@ function judgeHit(obj, col) {
         if (combo > maxCombo) maxCombo = combo;
     }
 
-    judgeTexts.push(new JudgeText(obj.x + obj.width / 2, drawCenter, judge, color));
+    judgeTexts.push(new JudgeText(obj.x + obj.width / 2, Math.min(drawCenter, canvas.height - px(12)), judge, color));
     score += points;
     return judge !== 'MISS';
 }
