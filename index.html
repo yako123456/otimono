@@ -42,7 +42,7 @@
             </div>
             <div>
                 <label>落下速度: </label>
-                <input type="number" id="speedConfig" value="3" min="1" max="20" />
+                <input type="number" id="speedConfig" value="6" min="1" max="20" />
                 <span id="speedPreview"></span>
                 <details id="speedTableBox">
                     <summary>速度の目安</summary>
@@ -51,8 +51,8 @@
             </div>
             <div>
                 <label>間隔の指定方法: </label>
-                <label><input type="radio" name="intervalMode" value="ms" checked /> ms指定</label>
-                <label><input type="radio" name="intervalMode" value="bpm" /> BPM指定</label>
+                <label><input type="radio" name="intervalMode" value="ms" /> ms指定</label>
+                <label><input type="radio" name="intervalMode" value="bpm" checked /> BPM指定</label>
             </div>
             <div id="msRow">
                 <label>落下間隔（ms）: </label>
@@ -60,7 +60,7 @@
             </div>
             <div id="bpmRow">
                 <label>BPM: </label>
-                <input type="number" id="bpmConfig" value="120" min="30" max="400" />
+                <input type="number" id="bpmConfig" value="150" min="30" max="400" />
                 <label> ノーツ間隔: </label>
                 <select id="divisionConfig">
                     <option value="2">2分音符</option>
@@ -70,6 +70,7 @@
                     <option value="16">16分音符</option>
                 </select>
                 <span id="intervalPreview"></span>
+                <label><input type="checkbox" id="metronomeConfig" /> プレイ中ずっとメトロノームを鳴らす</label>
             </div>
             <div>
                 <label>クリア条件: </label>
@@ -114,6 +115,9 @@
                 <label>判定調整（ms）: </label>
                 <input type="number" id="judgeOffsetConfig" value="0" min="-200" max="200" step="5" />
                 <span>LATEが多い→プラス／FASTが多い→マイナス</span>
+            </div>
+            <div>
+                <label><input type="checkbox" id="depthConfig" checked /> レーンに奥行きをつける（奥から手前に流れてくる見た目）</label>
             </div>
             <div>
                 <label><input type="checkbox" id="seConfig" checked /> 効果音・手拍子</label>

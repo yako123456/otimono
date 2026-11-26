@@ -8,13 +8,13 @@ let columns = 4; // 列数（キー数に応じて変化）
 let colWidth = 0; // 1列の幅
 let keys = ['D', 'F', 'J', 'K']; // 反応するキー
 let keyMap = { 'KeyD': 0, 'KeyF': 1, 'KeyJ': 2, 'KeyK': 3 }; // キー→列番号
-let fallingSpeed = 3; // 落下速度（60fps換算で1フレームあたりのpx。内部では px/秒 = fallingSpeed * 60）
+let fallingSpeed = 6; // 落下速度（60fps換算で1フレームあたりのpx。内部では px/秒 = fallingSpeed * 60）
 let spawnIntervalMs = 200; // 落下間隔（ms）。BPM指定時はBPMとノーツ間隔から計算
 let clearScore = 100; // クリアスコア
 let clearMode = 'combo'; // クリア条件（'combo' or 'score'）
 let clearCombo = 50; // クリアコンボ数
-let intervalMode = 'ms'; // 間隔の指定方法（'ms' or 'bpm'）
-let bpm = 120; // BPM（BPM指定時）
+let intervalMode = 'bpm'; // 間隔の指定方法（'ms' or 'bpm'）
+let bpm = 150; // BPM（BPM指定時）
 let seEnabled = true; // 効果音・手拍子ON/OFF
 let comboOpacity = 0.85; // 中央コンボ表示の濃さ（0〜1）
 let autoPlay = false; // オートプレイ（プレビュー）
@@ -24,6 +24,11 @@ let allowSameLane = false; // 同じレーンに連続で落ちてくるのを�
 let judgeOffsetPx = 0; // 判定タイミング調整（msを落下距離に換算した値。プラス＝判定を遅らせる）
 let touchMode = false; // タッチ操作（スマホ用）。ONの時はキー設定ではなく選んだレーン数で遊ぶ
 let laneFlash = []; // レーンを押した時の光る残り時間（秒）
+let metronomeEnabled = false; // プレイ中のメトロノーム（BPM指定時のみ）
+let playTimeMs = 0; // プレイ開始からの経過時間（一時停止中は進まない）
+let nextBeatIndex = 0; // 次に予約する拍の番号（0 = プレイ開始の拍）
+let metronomeNodes = []; // 予約済みのメトロノーム音（一時停止時に止める）
+let depthEnabled = true; // レーンの奥行き表示（奥が狭く、手前が広い台形のレーン）
 
 const FRAME_BASE = 60; // 速度・アニメーションの基準fps（旧仕様の「1フレームあたり」を秒あたりに換算する）
 
@@ -61,7 +66,8 @@ const CANVAS_BORDER = 2; // 枠線の太さ（style.cssと合わせる）
 const WRAP_MARGIN_TOP = 12; // #gameWrap の上マージン（CSSから取れない時の予備）
 const BOTTOM_GAP = 12; // 画面下の余白
 const WIDE_MAX_H = 600; // 横長でこの高さ以下の画面（スマホの横向きなど）は横に広いレイアウトにする
-const WIDE_LANE_W = 100; // 横に広いレイアウトでの1レーンの目安の幅（px）
+const WIDE_LANE_W = 140; // 横に広いレイアウトでの1レーンの目安の幅（px）
+const WIDE_MIN_RATIO = 0.6; // 横に広いレイアウトでの最低の幅（画面幅に対する割合）
 
 // 横長で高さが足りない画面か（スマホの横向きなど）
 function isWideLayout() {
@@ -84,9 +90,9 @@ function fitCanvas() {
     w = Math.max(240, Math.floor(w)); // 極端に小さい画面でも最低限のサイズ
     let h = Math.floor(w * 4 / 3);
     if (wide) {
-        // 横向き：高さは画面いっぱい、幅はレーン数に合わせて広げる（3:4より狭くはしない・画面幅は超えない）
+        // 横向き：高さは画面いっぱい、幅はレーン数に合わせて広げる（3:4・画面幅の6割より狭くはしない・画面幅は超えない）
         h = Math.max(200, Math.floor(availH));
-        w = Math.floor(Math.min(Math.max(h * 3 / 4, columns * WIDE_LANE_W), Math.max(240, screenW)));
+        w = Math.floor(Math.min(Math.max(h * 3 / 4, columns * WIDE_LANE_W, screenW * WIDE_MIN_RATIO), Math.max(240, screenW)));
     }
     canvas.style.width = w + 'px';
     canvas.style.height = h + 'px';
@@ -137,7 +143,7 @@ window.addEventListener('resize', () => {
 // 初期化（イベント登録はここに一本化）
 window.addEventListener('DOMContentLoaded', () => {
     // index.html が古い（新しい設定項目がない）場合は警告して止める
-    const required = ['speedPreview', 'bpmConfig', 'divisionConfig', 'clearComboConfig', 'seConfig', 'resultOverlay', 'comboOpacityConfig', 'autoPlayConfig', 'loadLastBtn', 'chordConfig', 'chordRateConfig', 'sameLaneConfig', 'judgeOffsetConfig', 'touchConfig', 'laneCountConfig', 'pauseBtn'];
+    const required = ['speedPreview', 'bpmConfig', 'divisionConfig', 'clearComboConfig', 'seConfig', 'resultOverlay', 'comboOpacityConfig', 'autoPlayConfig', 'loadLastBtn', 'chordConfig', 'chordRateConfig', 'sameLaneConfig', 'judgeOffsetConfig', 'touchConfig', 'laneCountConfig', 'pauseBtn', 'depthConfig', 'metronomeConfig'];
     const missing = required.filter(id => !document.getElementById(id));
     if (missing.length > 0) {
         const msg = '⚠ index.html が古いバージョンです。script.js と同じ時に渡した最新の index.html に置き換えてください。';
@@ -211,6 +217,45 @@ function playClap(when) {
     src.stop(t + 0.2);
 }
 
+// メトロノームの音（小節の頭＝accent は高い音）。効果音OFFでも、メトロノームONなら鳴らす
+function playMetronomeTick(when, accent) {
+    const ac = getAudio();
+    if (!ac) return;
+    const osc = ac.createOscillator();
+    osc.type = 'square';
+    osc.frequency.value = accent ? 1600 : 1000;
+    const gain = ac.createGain();
+    gain.gain.setValueAtTime(0.0001, when);
+    gain.gain.exponentialRampToValueAtTime(accent ? 0.22 : 0.14, when + 0.002);
+    gain.gain.exponentialRampToValueAtTime(0.0001, when + 0.05);
+    osc.connect(gain).connect(ac.destination);
+    osc.start(when);
+    osc.stop(when + 0.06);
+    metronomeNodes.push(osc);
+    osc.onended = () => { metronomeNodes = metronomeNodes.filter(n => n !== osc); };
+}
+
+// プレイ中、少し先までの拍のメトロノーム音を予約する（ノーツと同じ「プレイ時間」基準なので、判定バーに届くタイミングと揃う）
+const METRONOME_LOOKAHEAD_MS = 120;
+function scheduleMetronome() {
+    if (!metronomeEnabled || intervalMode !== 'bpm') return;
+    const ac = getAudio();
+    if (!ac) return;
+    const beatMs = 60000 / bpm;
+    while (nextBeatIndex * beatMs <= playTimeMs + METRONOME_LOOKAHEAD_MS) {
+        const delay = nextBeatIndex * beatMs - playTimeMs;
+        if (delay > -30) playMetronomeTick(ac.currentTime + Math.max(0, delay) / 1000, nextBeatIndex % 4 === 0); // 大きく遅れた拍（タブ切替後など）は鳴らさない
+        nextBeatIndex++;
+    }
+}
+
+// 予約済みでまだ鳴っていないメトロノーム音を取り消す（一時停止・終了時）
+function cancelMetronome() {
+    for (const osc of metronomeNodes) { try { osc.stop(0); } catch (e) { /* 既に止まっている */ } }
+    metronomeNodes = [];
+    if (bpm > 0) nextBeatIndex = Math.ceil(playTimeMs / (60000 / bpm) - 1e-6); // 再開時はまだ鳴らしていない拍から
+}
+
 // 成功時の効果音（PERFECTは少し高い音）
 function playHitSE(judge) {
     const ac = getAudio();
@@ -275,10 +320,11 @@ function updateConfigUI() {
     document.getElementById('intervalConfig').disabled = mode !== 'ms';
     document.getElementById('bpmConfig').disabled = mode !== 'bpm';
     document.getElementById('divisionConfig').disabled = mode !== 'bpm';
+    document.getElementById('metronomeConfig').disabled = mode !== 'bpm';
     document.getElementById('msRow').style.opacity = mode === 'ms' ? 1 : 0.4;
     document.getElementById('bpmRow').style.opacity = mode === 'bpm' ? 1 : 0.4;
 
-    const uiBpm = clamp(Number(document.getElementById('bpmConfig').value) || 120, 30, 400);
+    const uiBpm = clamp(Number(document.getElementById('bpmConfig').value) || 150, 30, 400);
     const division = Number(document.getElementById('divisionConfig').value) || 8;
     document.getElementById('intervalPreview').textContent = ` → ${Math.round(bpmToIntervalMs(uiBpm, division))}ms間隔`;
 
@@ -311,7 +357,7 @@ function updateConfigUI() {
     // 落下速度の目安（今の画面サイズで、上端から判定バーまでの時間）
     const h = measureCanvasHeight();
     if (h <= 0) return;
-    const speed = clamp(Number(document.getElementById('speedConfig').value) || 3, 1, 20);
+    const speed = clamp(Number(document.getElementById('speedConfig').value) || 6, 1, 20);
     const beatMs = 60000 / uiBpm;
     const fmt = s => {
         const ms = travelTimeMs(s, h);
@@ -352,7 +398,7 @@ class JudgeText {
         ctx.fillStyle = this.color;
         ctx.font = `${px(20)}px sans-serif`;
         ctx.textAlign = 'center';
-        ctx.fillText(this.text, this.x, this.y);
+        ctx.fillText(this.text, projX(this.x, this.y), this.y);
         ctx.restore();
     }
 }
@@ -368,27 +414,71 @@ function laneColor(column) {
 
 const LANE_FLASH_SEC = 0.12; // レーンが光る時間（秒）
 
+// ===== 奥行き表示 =====
+// ゲームの計算（落下・判定・タップ位置）は今まで通りの平面の座標で行い、描画の時だけ横方向を縮める。
+// 判定バーの高さでちょうど等倍、上（奥）ほど狭く、判定バーより下（手前）は少し広がる。
+const DEPTH_TOP_SCALE = 0.3; // 画面上端でのレーン全体の幅（判定バー位置に対する割合）
+
+// 高さ y での横幅の倍率
+function depthScale(y) {
+    if (!depthEnabled) return 1;
+    const barY = hitZoneTop + hitZoneHeight / 2;
+    return DEPTH_TOP_SCALE + (1 - DEPTH_TOP_SCALE) * (y / barY);
+}
+
+// 平面の x 座標を、高さ y での画面上の x 座標に変換（画面中央を中心に縮める）
+function projX(x, y) {
+    const cx = canvas.width / 2;
+    return cx + (x - cx) * depthScale(y);
+}
+
+// 平面上の長方形（左x・幅w・上端y1・下端y2）を、奥行きをつけた台形のパスにする
+function quadPath(x, w, y1, y2) {
+    ctx.beginPath();
+    ctx.moveTo(projX(x, y1), y1);
+    ctx.lineTo(projX(x + w, y1), y1);
+    ctx.lineTo(projX(x + w, y2), y2);
+    ctx.lineTo(projX(x, y2), y2);
+    ctx.closePath();
+}
+
 // レーン背景を描画
 function drawLanes() {
+    const H = canvas.height;
     for (let i = 0; i < columns; i++) {
+        quadPath(i * colWidth, colWidth, 0, H);
         ctx.fillStyle = laneColor(i).lane;
-        ctx.fillRect(i * colWidth, 0, colWidth, canvas.height);
+        ctx.fill();
         // 押したレーンを一瞬光らせる
         if (laneFlash[i] > 0) {
             ctx.fillStyle = `rgba(255, 255, 255, ${0.25 * laneFlash[i] / LANE_FLASH_SEC})`;
-            ctx.fillRect(i * colWidth, 0, colWidth, canvas.height);
+            ctx.fill();
         }
     }
-    // レーンの区切り線
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)';
+    // レーンの区切り線（奥行きありの時は両端の線も引いて、ステージの形が分かるようにする）
     ctx.lineWidth = 1;
-    for (let i = 1; i < columns; i++) {
-        const x = Math.round(i * colWidth) + 0.5;
+    const from = depthEnabled ? 0 : 1, to = depthEnabled ? columns : columns - 1;
+    for (let i = from; i <= to; i++) {
+        const edge = i === 0 || i === columns;
+        ctx.strokeStyle = edge ? 'rgba(255, 255, 255, 0.45)' : 'rgba(255, 255, 255, 0.15)';
+        const x = i * colWidth;
+        const off = depthEnabled ? 0 : 0.5; // 平面の時は1px線をくっきり描く
         ctx.beginPath();
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, canvas.height);
+        ctx.moveTo(depthEnabled ? projX(x, 0) : Math.round(x) + off, 0);
+        ctx.lineTo(depthEnabled ? projX(x, H) : Math.round(x) + off, H);
         ctx.stroke();
     }
+}
+
+// 奥行きありの時：画面上部（奥）を暗くして、ノーツが遠くから現れるように見せる
+function drawDepthFog() {
+    if (!depthEnabled) return;
+    const fogH = canvas.height * 0.3;
+    const g = ctx.createLinearGradient(0, 0, 0, fogH);
+    g.addColorStop(0, 'rgba(34, 34, 34, 0.9)');
+    g.addColorStop(1, 'rgba(34, 34, 34, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, canvas.width, fogH);
 }
 
 // レーン内のノーツ横位置と幅（左右の余白はレーン幅の15%、最大20px。レーン数が多くても幅は必ず正になる）
@@ -428,7 +518,11 @@ class Falling {
         if (this.hit) color = 'gray';
         if (this.missed) color = lc.missed;
         ctx.fillStyle = color;
-        ctx.fillRect(this.x, this.y, this.width, this.height);
+        // 奥にあるほど小さく（中心の高さは判定に使う位置のまま）
+        const yc = this.y + this.height / 2;
+        const hh = this.height * Math.max(0.3, depthScale(yc));
+        quadPath(this.x, this.width, yc - hh / 2, yc + hh / 2);
+        ctx.fill();
     }
 }
 
@@ -472,8 +566,9 @@ function drawHitZone() {
         const { x, width } = noteRect(i);
         const height = Math.max(20, canvas.height * 0.025);
         const y = hitZoneTop + hitZoneHeight / 2 - height / 2;
-        ctx.fillRect(x, y, width, height);
-        ctx.strokeRect(x, y, width, height);
+        quadPath(x, width, y, y + height);
+        ctx.fill();
+        ctx.stroke();
     }
 }
 
@@ -485,7 +580,7 @@ function drawCombo() {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.font = `bold ${px(48)}px sans-serif`;
-    ctx.fillText(combo, canvas.width / 2, canvas.height * 0.35);
+    ctx.fillText(String(combo), canvas.width / 2, canvas.height * 0.35);
     ctx.font = `${px(20)}px sans-serif`;
     ctx.fillText('COMBO', canvas.width / 2, canvas.height * 0.35 + px(38));
     ctx.restore();
@@ -510,6 +605,8 @@ function updateGame(now) {
     if (lastFrameTime === null) lastFrameTime = now;
     const dt = Math.min((now - lastFrameTime) / 1000, 0.1); // タブ切替等の大ジャンプを抑制
     lastFrameTime = now;
+    playTimeMs += dt * 1000;
+    scheduleMetronome();
 
     // 経過時間でノーツ生成（BPMのリズムが崩れないよう余りを持ち越す）
     spawnTimer += dt * 1000;
@@ -537,6 +634,7 @@ function updateGame(now) {
         if (obj.y > canvas.height + 100 && (obj.hit || obj.missed)) fallingObjs.splice(i, 1);
     }
 
+    drawDepthFog();
     drawHitZone();
     drawCombo();
 
@@ -657,6 +755,7 @@ function hitLane(col) {
 // 状態リセット（共通）
 function resetState() {
     stopLoop();
+    cancelMetronome();
     countdownTimers.forEach(clearTimeout);
     countdownTimers = [];
     gameStarted = false;
@@ -681,7 +780,7 @@ function resetState() {
 // ===== 前回プレイした設定の保存・反映（クッキー） =====
 const LAST_CONFIG_KEY = 'otimonoLastConfig';
 const SAVED_VALUE_IDS = ['laneCountConfig', 'keyConfig', 'speedConfig', 'intervalConfig', 'bpmConfig', 'divisionConfig', 'clearComboConfig', 'clearScoreConfig', 'comboOpacityConfig', 'chordRateConfig', 'judgeOffsetConfig'];
-const SAVED_CHECK_IDS = ['touchConfig', 'seConfig', 'autoPlayConfig', 'chordConfig', 'sameLaneConfig'];
+const SAVED_CHECK_IDS = ['touchConfig', 'depthConfig', 'seConfig', 'autoPlayConfig', 'chordConfig', 'sameLaneConfig', 'metronomeConfig'];
 
 // クッキーから値を取り出す（なければ null）
 function readCookie(name) {
@@ -823,10 +922,10 @@ function readConfig(config) {
     keyMap = {};
     keys.forEach((k, i) => { keyMap['Key' + k] = i; });
 
-    fallingSpeed = clamp(Number(document.getElementById('speedConfig').value) || 3, 1, 20);
+    fallingSpeed = clamp(Number(document.getElementById('speedConfig').value) || 6, 1, 20);
     intervalMode = getIntervalMode();
     if (intervalMode === 'bpm') {
-        bpm = clamp(Number(document.getElementById('bpmConfig').value) || 120, 30, 400);
+        bpm = clamp(Number(document.getElementById('bpmConfig').value) || 150, 30, 400);
         const division = Number(document.getElementById('divisionConfig').value) || 8;
         spawnIntervalMs = bpmToIntervalMs(bpm, division);
     } else {
@@ -838,6 +937,8 @@ function readConfig(config) {
     seEnabled = document.getElementById('seConfig').checked;
     comboOpacity = clamp(Number(document.getElementById('comboOpacityConfig').value), 0, 100) / 100;
     autoPlay = document.getElementById('autoPlayConfig').checked;
+    depthEnabled = document.getElementById('depthConfig').checked;
+    metronomeEnabled = document.getElementById('metronomeConfig').checked;
     chordEnabled = document.getElementById('chordConfig').checked;
     chordRate = clamp(Number(document.getElementById('chordRateConfig').value) || 20, 1, 100) / 100;
     allowSameLane = document.getElementById('sameLaneConfig').checked;
@@ -901,6 +1002,8 @@ function beginPlay() {
     gameStarted = true;
     setPlayingUI(true);
     spawnTimer = initialSpawnTimer();
+    playTimeMs = 0;
+    nextBeatIndex = 0;
     startLoop();
 }
 
@@ -940,6 +1043,7 @@ function setPlayingUI(on) {
 function pauseGame() {
     isPaused = true;
     stopLoop();
+    cancelMetronome();
     setPlayingUI(false);
     document.getElementById('pauseMenu').style.display = 'flex';
 }
@@ -970,6 +1074,7 @@ function backToStartScreen() {
 // クリア時の処理（リザルト画面をcanvasの上に表示）
 function gameClear() {
     stopLoop();
+    cancelMetronome();
     gameStarted = false;
     setPlayingUI(false);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
