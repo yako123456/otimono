@@ -6,7 +6,6 @@ const startScreen = document.getElementById('startScreen');
 // ゲーム設定用の変数
 let columns = 4; // 列数（キー数に応じて変化）
 let colWidth = 0; // 1列の幅
-let keys = ['D', 'F', 'J', 'K']; // 反応するキー
 let keyMap = { 'KeyD': 0, 'KeyF': 1, 'KeyJ': 2, 'KeyK': 3 }; // キー→列番号
 let fallingSpeed = 6; // 落下速度（60fps換算で1フレームあたりのpx。内部では px/秒 = fallingSpeed * 60）
 let spawnIntervalMs = 200; // 落下間隔（ms）。BPM指定時はBPMとノーツ間隔から計算
@@ -153,7 +152,7 @@ window.addEventListener('resize', () => {
 // 初期化（イベント登録はここに一本化）
 window.addEventListener('DOMContentLoaded', () => {
     // index.html が古い（新しい設定項目がない）場合は警告して止める
-    const required = ['speedPreview', 'bpmConfig', 'divisionConfig', 'clearComboConfig', 'seConfig', 'resultOverlay', 'comboOpacityConfig', 'autoPlayConfig', 'loadLastBtn', 'chordConfig', 'chordRateConfig', 'sameLaneConfig', 'judgeOffsetConfig', 'touchConfig', 'laneCountConfig', 'pauseBtn', 'depthConfig', 'metronomeConfig'];
+    const required = ['speedPreview', 'bpmConfig', 'divisionConfig', 'clearComboConfig', 'seConfig', 'resultOverlay', 'comboOpacityConfig', 'autoPlayConfig', 'loadLastBtn', 'chordConfig', 'chordRateConfig', 'sameLaneConfig', 'judgeOffsetConfig', 'touchConfig', 'laneCountConfig', 'pauseBtn', 'depthConfig', 'metronomeConfig', 'keyCaptureBtn'];
     const missing = required.filter(id => !document.getElementById(id));
     if (missing.length > 0) {
         const msg = '⚠ index.html が古いバージョンです。script.js と同じ時に渡した最新の index.html に置き換えてください。';
@@ -168,6 +167,7 @@ window.addEventListener('DOMContentLoaded', () => {
     document.getElementById('backToStartBtn').onclick = backToStartScreen;
     document.getElementById('startBtn').onclick = startGame;
     document.getElementById('loadLastBtn').onclick = applyLastConfig;
+    document.getElementById('keyCaptureBtn').onclick = () => { if (keyCapture) endKeyCapture(true); else startKeyCapture(); };
     updateLoadLastBtn();
     document.getElementById('resultRetryBtn').onclick = restartGame;
     document.getElementById('resultBackBtn').onclick = backToStartScreen;
@@ -357,6 +357,7 @@ function updateConfigUI() {
     // 操作方法（タッチ操作ON：キー設定は使わずレーン数を選ぶ／OFF：キー設定の文字数がレーン数）
     const touchOn = document.getElementById('touchConfig').checked;
     document.getElementById('keyConfig').disabled = touchOn;
+    document.getElementById('keyCaptureBtn').disabled = touchOn;
     document.getElementById('keyConfig').closest('div').style.opacity = touchOn ? 0.4 : 1;
     document.getElementById('laneCountConfig').disabled = !touchOn;
     document.getElementById('laneCountRow').style.opacity = touchOn ? 1 : 0.4;
@@ -714,6 +715,7 @@ function judgeHit(obj, col) {
 
 // キー入力イベント
 document.addEventListener('keydown', e => {
+    if (keyCapture) return; // 「キーを押して設定」中は別の処理で受け取る
     // P・Esc：プレイ中なら一時停止、一時停止中なら再開（押しっぱなしでの連続切替は無視）
     if ((e.code === 'KeyP' || e.code === 'Escape') && gameStarted) {
         if (e.repeat) return;
@@ -726,12 +728,14 @@ document.addEventListener('keydown', e => {
         const tag = e.target && e.target.tagName;
         if (tag === 'INPUT' || tag === 'SELECT' || tag === 'BUTTON') return;
         e.preventDefault();
+        if (isResultShown && performance.now() < resultUnlockAt) return; // クリア直後の押しっぱなし・連打ではやり直さない
         startGame();
         return;
     }
     if (!gameStarted || e.repeat) return; // キー押しっぱなしの連続入力は無視
     if (autoPlay) return; // オートプレイ中はキー入力で判定しない
     if (!keyMap.hasOwnProperty(e.code)) return;
+    e.preventDefault(); // Space のスクロール、Tab のフォーカス移動などを止める
     hitLane(keyMap[e.code]);
 });
 
@@ -863,19 +867,118 @@ const NUMBER_RULES = [
     { id: 'judgeOffsetConfig', min: -200, max: 200 }
 ];
 
-// キー設定を解析。1文字ずつキーとして扱うので「dasf」でも「D,A,S,F」でもよい（カンマ・読点・空白は区切りとして無視、全角文字も可）
-function parseKeys(str) {
-    const tokens = [...str.normalize('NFKC').replace(/[,、\s]/g, '').toUpperCase()];
-    const problems = [];
-    const invalid = [...new Set(tokens.filter(k => !/^[A-Z]$/.test(k)))];
-    const valid = tokens.filter(k => /^[A-Z]$/.test(k));
-    const dup = [...new Set(valid.filter((k, i) => valid.indexOf(k) !== i))];
-    if (tokens.length === 0) problems.push('キーを1つ以上入力してください（例: DFJK）');
-    if (invalid.length > 0) problems.push(`使えないキーがあります: ${invalid.join(', ')}（アルファベットのみ使えます）`);
-    if (valid.includes('P')) problems.push('P は一時停止用のため使えません');
-    if (dup.length > 0) problems.push(`キーが重複しています: ${dup.join(', ')}`);
-    return { keys: valid, error: problems.join(' / ') };
+// ===== キー設定 =====
+// キーはキーボード上の位置（KeyboardEvent.code）で判定する。設定欄には次のように書く（区切りは空白・カンマ・読点）
+// ・1文字のキー：A〜Z、0〜9、; . / -（区切りなしで「DFJK」とまとめて書いてもよい）
+// ・名前で書くキー：Space、Enter、ShiftLeft、ArrowLeft、Numpad1 など（大文字小文字は区別しない）
+const CHAR_CODES = { ';': 'Semicolon', '.': 'Period', '/': 'Slash', '-': 'Minus' };
+const NAMED_CODES = [
+    'Space', 'Enter', 'Tab', 'Backspace',
+    'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight', 'AltLeft', 'AltRight',
+    'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown',
+    'Semicolon', 'Quote', 'Comma', 'Period', 'Slash', 'Backslash', 'Minus', 'Equal',
+    'BracketLeft', 'BracketRight', 'Backquote', 'IntlRo', 'IntlYen', 'Convert', 'NonConvert', 'KanaMode',
+    'Numpad0', 'Numpad1', 'Numpad2', 'Numpad3', 'Numpad4', 'Numpad5', 'Numpad6', 'Numpad7', 'Numpad8', 'Numpad9',
+    'NumpadAdd', 'NumpadSubtract', 'NumpadMultiply', 'NumpadDivide', 'NumpadDecimal', 'NumpadEnter'
+];
+// よく使う別名
+const KEY_ALIASES = {
+    SPC: 'Space', SPACEBAR: 'Space', RETURN: 'Enter',
+    LSHIFT: 'ShiftLeft', RSHIFT: 'ShiftRight', LCTRL: 'ControlLeft', RCTRL: 'ControlRight', LALT: 'AltLeft', RALT: 'AltRight',
+    LEFT: 'ArrowLeft', RIGHT: 'ArrowRight', UP: 'ArrowUp', DOWN: 'ArrowDown', '←': 'ArrowLeft', '→': 'ArrowRight', '↑': 'ArrowUp', '↓': 'ArrowDown'
+};
+const RESERVED_CODES = { KeyP: 'P', Escape: 'Esc' }; // 一時停止用
+
+// 設定欄の名前 → code（使えなければ null）
+function nameToCode(name) {
+    const up = name.toUpperCase();
+    if (KEY_ALIASES[up]) return KEY_ALIASES[up];
+    return NAMED_CODES.find(c => c.toUpperCase() === up) || null;
 }
+// 1文字 → code（使えなければ null）
+function charToCode(ch) {
+    const up = ch.toUpperCase();
+    if (/^[A-Z]$/.test(up)) return 'Key' + up;
+    if (/^[0-9]$/.test(ch)) return 'Digit' + ch;
+    return CHAR_CODES[ch] || null;
+}
+// code → 設定欄に書く表記（使えないキーなら null）
+function codeToName(code) {
+    let m;
+    if ((m = /^Key([A-Z])$/.exec(code))) return m[1];
+    if ((m = /^Digit([0-9])$/.exec(code))) return m[1];
+    const ch = Object.keys(CHAR_CODES).find(c => CHAR_CODES[c] === code);
+    if (ch) return ch;
+    return NAMED_CODES.includes(code) ? code : null;
+}
+
+// キー設定を解析して { codes, error } を返す（全角文字も可）
+function parseKeys(str) {
+    const tokens = str.normalize('NFKC').split(/[,、\s]+/).filter(t => t !== '');
+    const codes = [], invalid = [];
+    for (const t of tokens) {
+        const named = nameToCode(t);
+        if (named) { codes.push(named); continue; }
+        // 大文字小文字が混ざった単語（Shfit など）は名前の書き間違いとみなす（dfjk・DFJK のようなまとめ書きは可）
+        if (t.length > 1 && /[a-z]/.test(t) && /[A-Z]/.test(t)) { invalid.push(t); continue; }
+        // 名前でなければ1文字ずつ（「DFJK」のようなまとめ書き）
+        for (const ch of t) {
+            const c = charToCode(ch);
+            if (c) codes.push(c); else invalid.push(ch);
+        }
+    }
+    const problems = [];
+    if (tokens.length === 0) problems.push('キーを1つ以上入力してください（例: DFJK）');
+    if (invalid.length > 0) problems.push(`使えないキーがあります: ${[...new Set(invalid)].join(' ')}（Space などの名前で書くか、「キーを押して設定」を使ってください）`);
+    const reserved = [...new Set(codes.filter(c => RESERVED_CODES[c]))];
+    if (reserved.length > 0) problems.push(`${reserved.map(c => RESERVED_CODES[c]).join(', ')} は一時停止用のため使えません`);
+    const dup = [...new Set(codes.filter((c, i) => codes.indexOf(c) !== i))];
+    if (dup.length > 0) problems.push(`キーが重複しています: ${dup.map(codeToName).join(', ')}`);
+    return { codes, error: problems.join(' / ') };
+}
+
+// ----- 「キーを押して設定」：押したキーを順に記録する -----
+let keyCapture = null; // 設定中なら { before: 元の設定欄の値, codes: [] }
+
+function startKeyCapture() {
+    const btn = document.getElementById('keyCaptureBtn');
+    const input = document.getElementById('keyConfig');
+    keyCapture = { before: input.value, codes: [] };
+    btn.blur(); // Space・Enter でボタンがもう一度押されないように
+    btn.classList.add('capturing');
+    btn.textContent = '記録中…（Enterで確定／Escで取消／BackSpaceで1つ戻す）';
+    input.value = '';
+    input.placeholder = '左のレーンから順にキーを押す';
+}
+
+function endKeyCapture(apply) {
+    if (!keyCapture) return;
+    const input = document.getElementById('keyConfig');
+    if (!apply || keyCapture.codes.length === 0) input.value = keyCapture.before;
+    keyCapture = null;
+    const btn = document.getElementById('keyCaptureBtn');
+    btn.classList.remove('capturing');
+    btn.textContent = 'キーを押して設定';
+    input.placeholder = '';
+    updateConfigUI();
+}
+
+// 設定中のキー入力（他のキー処理より先に受け取って止める）
+window.addEventListener('keydown', e => {
+    if (!keyCapture) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.repeat) return;
+    if (e.code === 'Enter' || e.code === 'NumpadEnter') { endKeyCapture(true); return; }
+    if (e.code === 'Escape') { endKeyCapture(false); return; }
+    if (e.code === 'Backspace') keyCapture.codes.pop();
+    else if (codeToName(e.code) && !RESERVED_CODES[e.code] && !keyCapture.codes.includes(e.code)) keyCapture.codes.push(e.code);
+    document.getElementById('keyConfig').value = keyCapture.codes.map(codeToName).join(' ');
+}, true);
+// 他の場所をクリックしたら、そこまでの内容で確定
+document.addEventListener('pointerdown', e => {
+    if (keyCapture && e.target.id !== 'keyCaptureBtn') endKeyCapture(true);
+}, true);
 
 // 数値欄1つをチェックしてエラーメッセージを返す（問題なければ空文字）
 function checkNumber(rule) {
@@ -906,12 +1009,12 @@ function setFieldError(id, message) {
     input.setAttribute('aria-invalid', message !== '' ? 'true' : 'false');
 }
 
-// 設定フォーム全体をチェックしてエラー表示を更新。問題なければ { keys } を、あれば null を返す
+// 設定フォーム全体をチェックしてエラー表示を更新。問題なければ { touch, codes, lanes } を、あれば null を返す
 function validateConfig() {
     let ok = true;
     const touch = document.getElementById('touchConfig').checked;
     // タッチ操作の時はキー設定を使わないのでチェックしない
-    const parsed = touch ? { keys: [], error: '' } : parseKeys(document.getElementById('keyConfig').value);
+    const parsed = touch ? { codes: [], error: '' } : parseKeys(document.getElementById('keyConfig').value);
     setFieldError('keyConfig', parsed.error);
     if (parsed.error) ok = false;
     for (const rule of NUMBER_RULES) {
@@ -922,18 +1025,17 @@ function validateConfig() {
     if (!ok) return null;
     if (touch) {
         const lanes = clamp(Math.floor(Number(document.getElementById('laneCountConfig').value)) || 4, 1, 8);
-        return { touch: true, keys: [], lanes };
+        return { touch: true, codes: [], lanes };
     }
-    return { touch: false, keys: parsed.keys, lanes: parsed.keys.length };
+    return { touch: false, codes: parsed.codes, lanes: parsed.codes.length };
 }
 
 // 設定フォームから値を読み込む（config: validateConfig() のチェック済みの結果）
 function readConfig(config) {
     touchMode = config.touch;
-    keys = config.keys;
     columns = config.lanes;
     keyMap = {};
-    keys.forEach((k, i) => { keyMap['Key' + k] = i; });
+    config.codes.forEach((c, i) => { keyMap[c] = i; });
 
     fallingSpeed = clamp(Number(document.getElementById('speedConfig').value) || 6, 1, 20);
     intervalMode = getIntervalMode();
@@ -1098,8 +1200,24 @@ function gameClear() {
     document.querySelector('#resultOverlay .result-title').textContent = autoPlay ? 'クリア！（オート）' : 'クリア！';
     document.getElementById('resultOverlay').style.display = 'flex';
     isResultShown = true;
+    lockResultButtons();
 
     createStatsChart();
+}
+
+// クリア直後、少しの間リザルト画面のボタンを押せなくする（プレイ中のタップ・キー連打で誤って押さないように）
+// タッチ操作の時はボタンをタイトルの直下に出して、判定バーのあった高さから離す
+const RESULT_LOCK_MS = 1000;
+let resultUnlockAt = 0;
+let resultLockTimer = null;
+function lockResultButtons() {
+    const overlay = document.getElementById('resultOverlay');
+    overlay.classList.toggle('buttons-top', touchMode);
+    const btns = overlay.querySelectorAll('.result-buttons button');
+    btns.forEach(b => { b.disabled = true; });
+    resultUnlockAt = performance.now() + RESULT_LOCK_MS;
+    clearTimeout(resultLockTimer);
+    resultLockTimer = setTimeout(() => { btns.forEach(b => { b.disabled = false; }); }, RESULT_LOCK_MS);
 }
 
 // リザルト画面を閉じ、統計チャートを破棄

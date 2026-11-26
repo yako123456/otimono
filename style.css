@@ -72,6 +72,15 @@
 .result-buttons button:hover {
     filter: brightness(1.2);
 }
+/* クリア直後はボタンを押せない（プレイ中のタップの勢いで誤って押さないように） */
+.result-buttons button:disabled {
+    opacity: 0.35;
+    cursor: default;
+    filter: none;
+}
+/* タッチ操作の時はボタンを上（タイトルの直下）に出して、判定バーのあった高さから離す */
+#resultOverlay.buttons-top .result-title { order: -2; }
+#resultOverlay.buttons-top .result-buttons { order: -1; }
 .result-buttons .btn-primary {
     background: #ffd400;
     color: #000;
@@ -139,6 +148,16 @@ p {
 #startScreen #loadLastBtn {
     font-size: clamp(14px, 4vw, 16px);
     padding: 6px 14px;
+}
+/* 「キーを押して設定」ボタン */
+#startScreen #keyCaptureBtn {
+    font-size: 14px;
+    padding: 4px 10px;
+}
+#startScreen #keyCaptureBtn.capturing {
+    background: #ffd400;
+    color: #000;
+    font-weight: bold;
 }
 #startScreen #loadLastBtn:disabled {
     cursor: not-allowed;
