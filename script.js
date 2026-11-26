@@ -58,19 +58,36 @@ let judgeTexts = []; // 判定テキストの配列
 
 const CANVAS_MAX_W = 600; // canvasの最大幅（縦横比3:4なので最大高さ800）
 const CANVAS_BORDER = 2; // 枠線の太さ（style.cssと合わせる）
-const WRAP_MARGIN_TOP = 12; // #gameWrap の上マージン（style.cssと合わせる）
+const WRAP_MARGIN_TOP = 12; // #gameWrap の上マージン（CSSから取れない時の予備）
 const BOTTOM_GAP = 12; // 画面下の余白
+const WIDE_MAX_H = 600; // 横長でこの高さ以下の画面（スマホの横向きなど）は横に広いレイアウトにする
+const WIDE_LANE_W = 100; // 横に広いレイアウトでの1レーンの目安の幅（px）
+
+// 横長で高さが足りない画面か（スマホの横向きなど）
+function isWideLayout() {
+    return window.innerWidth > window.innerHeight && window.innerHeight <= WIDE_MAX_H;
+}
 
 // ウィンドウに収まる最大サイズ（縦横比3:4）をcanvasの表示サイズとして設定
 function fitCanvas() {
     const header = document.querySelector('body > p'); // 「Pキー・Escキーで停止／再開」の行
     const headerBottom = header ? header.getBoundingClientRect().bottom + window.scrollY : 0;
     const border2 = CANVAS_BORDER * 2;
-    const availH = window.innerHeight - headerBottom - WRAP_MARGIN_TOP - BOTTOM_GAP - border2;
-    const availW = Math.min(CANVAS_MAX_W, document.documentElement.clientWidth - 16 - border2);
+    const wrap = document.getElementById('gameWrap');
+    const marginTop = wrap ? parseFloat(getComputedStyle(wrap).marginTop) : NaN;
+    const wide = isWideLayout();
+    const bottomGap = wide ? 4 : BOTTOM_GAP;
+    const availH = window.innerHeight - headerBottom - (Number.isFinite(marginTop) ? marginTop : WRAP_MARGIN_TOP) - bottomGap - border2;
+    const screenW = document.documentElement.clientWidth - 16 - border2;
+    const availW = Math.min(CANVAS_MAX_W, screenW);
     let w = Math.min(availW, availH * 3 / 4);
     w = Math.max(240, Math.floor(w)); // 極端に小さい画面でも最低限のサイズ
-    const h = Math.floor(w * 4 / 3);
+    let h = Math.floor(w * 4 / 3);
+    if (wide) {
+        // 横向き：高さは画面いっぱい、幅はレーン数に合わせて広げる（3:4より狭くはしない・画面幅は超えない）
+        h = Math.max(200, Math.floor(availH));
+        w = Math.floor(Math.min(Math.max(h * 3 / 4, columns * WIDE_LANE_W), Math.max(240, screenW)));
+    }
     canvas.style.width = w + 'px';
     canvas.style.height = h + 'px';
     return { w, h };
