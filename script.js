@@ -408,7 +408,8 @@ class JudgeText {
         ctx.fillStyle = this.color;
         ctx.font = `${px(20)}px sans-serif`;
         ctx.textAlign = 'center';
-        ctx.fillText(this.text, projX(this.x, this.y), this.y);
+        const sy = screenY(this.y);
+        ctx.fillText(this.text, projX(this.x, sy), sy);
         ctx.restore();
     }
 }
@@ -428,6 +429,20 @@ const LANE_FLASH_SEC = 0.12; // レーンが光る時間（秒）
 // ゲームの計算（落下・判定・タップ位置）は今まで通りの平面の座標で行い、描画の時だけ横方向を縮める。
 // 判定バーの高さでちょうど等倍、上（奥）ほど狭く、判定バーより下（手前）は少し広がる。
 const DEPTH_TOP_SCALE = 0.3; // 画面上端でのレーン全体の幅（判定バー位置に対する割合）
+// 縦方向の遠近の強さ。ノーツは奥ではゆっくり、手前ほど速く見える（一定の速さのままだと、奥行きのせいで判定バー付近で減速して見えるため）。
+// 画面上端での見た目の速さ＝本来の速さ×この値、判定バーでは÷この値。1で縦方向の遠近なし（等速）
+const DEPTH_V_STRENGTH = 0.6;
+
+// ゲーム内の高さ y（等速で落ちる位置。判定にはこちらを使う）→ 画面に描く高さ
+// 判定バーの位置と画面上端は動かさず、その間を遠近法の式で詰める。判定バーより下はバーでの速さのまま直線で延ばす
+function screenY(y) {
+    if (!depthEnabled) return y;
+    const barY = hitZoneTop + hitZoneHeight / 2;
+    const T = DEPTH_V_STRENGTH;
+    if (y >= barY) return barY + (y - barY) / T;
+    const z = 1 + (barY - y) * (1 / T - 1) / barY; // 奥行き（判定バー=1、画面上端=1/T）
+    return barY * (1 / z - T) / (1 - T);
+}
 
 // 高さ y での横幅の倍率
 function depthScale(y) {
@@ -480,17 +495,6 @@ function drawLanes() {
     }
 }
 
-// 奥行きありの時：画面上部（奥）を暗くして、ノーツが遠くから現れるように見せる
-function drawDepthFog() {
-    if (!depthEnabled) return;
-    const fogH = canvas.height * 0.3;
-    const g = ctx.createLinearGradient(0, 0, 0, fogH);
-    g.addColorStop(0, 'rgba(34, 34, 34, 0.9)');
-    g.addColorStop(1, 'rgba(34, 34, 34, 0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, canvas.width, fogH);
-}
-
 // レーン内のノーツ横位置と幅（左右の余白はレーン幅の15%、最大20px。レーン数が多くても幅は必ず正になる）
 function noteRect(column) {
     const pad = Math.min(20, colWidth * 0.15);
@@ -529,7 +533,7 @@ class Falling {
         if (this.missed) color = lc.missed;
         ctx.fillStyle = color;
         // 奥にあるほど小さく（中心の高さは判定に使う位置のまま）
-        const yc = this.y + this.height / 2;
+        const yc = screenY(this.y + this.height / 2);
         const hh = this.height * Math.max(0.3, depthScale(yc));
         quadPath(this.x, this.width, yc - hh / 2, yc + hh / 2);
         ctx.fill();
@@ -644,7 +648,6 @@ function updateGame(now) {
         if (obj.y > canvas.height + 100 && (obj.hit || obj.missed)) fallingObjs.splice(i, 1);
     }
 
-    drawDepthFog();
     drawHitZone();
     drawCombo();
 
