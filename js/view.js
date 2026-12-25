@@ -62,9 +62,12 @@ function fitCanvas() {
 // ノーツと判定文字の位置は、描くたびに barY と colWidth から計算するので、ここで動かし直す必要はない
 function resizeCanvasVars() {
     ({ w: viewW, h: viewH } = fitCanvas());
-    // 描画解像度 = 表示サイズ（枠線を含まない）にしてにじみを防ぐ
-    if (canvas.width !== viewW) canvas.width = viewW;
-    if (canvas.height !== viewH) canvas.height = viewH;
+    // 描画解像度は、表示サイズ（枠線を含まない）× 画面の細かさにしてにじみを防ぐ（細かい画面でも、負荷を抑えるため2倍まで）
+    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.round(viewW * ratio), h = Math.round(viewH * ratio);
+    if (canvas.width !== w) canvas.width = w;
+    if (canvas.height !== h) canvas.height = h;
+    ctx.setTransform(w / viewW, 0, 0, h / viewH, 0, 0); // 描く側は、今まで通り viewW × viewH の座標で描けばよい
     colWidth = viewW / columns;
 
     // 判定ゾーンの計算
