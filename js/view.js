@@ -36,8 +36,7 @@ function isWideLayout() {
 
 // ウィンドウに収まる最大サイズ（縦横比3:4）をcanvasの表示サイズとして設定
 function fitCanvas() {
-    const header = document.querySelector('body > p'); // 「Pキー・Escキーで停止／再開」の行
-    const headerBottom = header ? header.getBoundingClientRect().bottom + window.scrollY : 0;
+    const headerBottom = document.getElementById('playHeader').getBoundingClientRect().bottom + window.scrollY;
     const border2 = CANVAS_BORDER * 2;
     const marginTop = parseFloat(getComputedStyle(document.getElementById('gameWrap')).marginTop);
     const wide = isWideLayout();

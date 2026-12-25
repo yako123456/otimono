@@ -69,16 +69,19 @@ function updateConfigUI() {
     const touch = isChecked('touchConfig');
     setRowEnabled('msRow', !bpmMode);
     setRowEnabled('bpmRow', bpmMode);
+    setRowEnabled('metronomeRow', bpmMode);
     setRowEnabled('clearComboRow', comboMode);
     setRowEnabled('clearScoreRow', !comboMode);
     setRowEnabled('chordRateRow', isChecked('chordConfig'));
     setRowEnabled('keyRow', !touch); // タッチ操作ではキー設定の代わりにレーン数を選ぶ
     setRowEnabled('laneCountRow', touch);
-    validateConfig(); // エラーがあれば各欄の下に表示
+    document.body.classList.toggle('touch', touch); // 操作の説明を切り替える（.for-keys / .for-touch）
+    const config = validateConfig(); // エラーがあれば各欄の下に表示
+    if (config) drawLanePreview(config);
 
     const uiBpm = numberValue('bpmConfig');
     const division = Number(document.getElementById('divisionConfig').value);
-    document.getElementById('intervalPreview').textContent = `→ ${Math.round(bpmToIntervalMs(uiBpm, division))}ms間隔`;
+    document.getElementById('intervalPreview').textContent = `${Math.round(bpmToIntervalMs(uiBpm, division))}ms間隔`;
     document.getElementById('comboOpacityValue').textContent = `${numberValue('comboOpacityConfig')}%`;
 
     // 落下速度の目安（今の画面サイズで、上端から判定バーまでの時間）
@@ -87,10 +90,31 @@ function updateConfigUI() {
         const ms = travelTimeMs(s);
         return `約${(ms / 1000).toFixed(2)}秒` + (bpmMode ? `（${(ms / (60000 / uiBpm)).toFixed(1)}拍）` : '');
     };
-    document.getElementById('speedPreview').textContent = `→ 判定バーまで${travelText(speed)}`;
+    document.getElementById('speedPreview').textContent = `判定バーまで${travelText(speed)}`;
     document.getElementById('speedTable').innerHTML = '<tr><th>速度</th><th>判定バーまで</th></tr>' +
         [1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20]
             .map(s => `<tr${s === speed ? ' class="current"' : ''}><td>${s}</td><td>${travelText(s)}</td></tr>`).join('');
+}
+
+// 今の設定でのレーンとキーの見本を、ゲーム画面と同じ色と形で描く
+function drawLanePreview({ codes, lanes }) {
+    const W = 320, H = 72, BAR_Y = 38; // 見本の幅と高さ、判定バーの位置
+    const topScale = isChecked('depthConfig') ? 0.6 : 1; // 判定バー付近だけなので、ゲーム画面（DEPTH_TOP_SCALE）よりゆるやかにする
+    const at = (x, y) => W / 2 + (x - W / 2) * (topScale + (1 - topScale) * y / BAR_Y); // 奥（上）ほど中央に寄せる
+    const quad = (x, w, y1, y2, attrs) =>
+        `<polygon points="${at(x, y1)},${y1} ${at(x + w, y1)},${y1} ${at(x + w, y2)},${y2} ${at(x, y2)},${y2}" ${attrs}/>`;
+    const w = W / lanes;
+    let shapes = '';
+    for (let i = 0; i < lanes; i++) {
+        const { lane, hit } = laneColor(i);
+        shapes += quad(i * w, w, 0, H, `fill="${lane}" stroke="#555"`)
+            + quad((i + 0.12) * w, w * 0.76, BAR_Y - 5, BAR_Y + 5, `fill="${hit}" stroke="#fff" stroke-width="1.5"`);
+        if (!codes[i]) continue; // タッチ操作の時はキーがない
+        const label = codeToLabel(codes[i]);
+        const fit = label.length * 8 > w ? `textLength="${w * 0.9}" lengthAdjust="spacingAndGlyphs"` : ''; // 長い名前は幅に収める
+        shapes += `<text x="${(i + 0.5) * w}" y="61" text-anchor="middle" ${fit}>${label}</text>`;
+    }
+    document.getElementById('lanePreview').innerHTML = `<svg viewBox="0 0 ${W} ${H}">${shapes}</svg>`;
 }
 
 // ===== 前回プレイした設定の保存・反映（localStorage） =====
