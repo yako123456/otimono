@@ -257,13 +257,13 @@ function drawHud() {
 }
 
 // カウントダウン用の大きい文字を描画
-function drawCountdown() {
+function drawCountdown(text) {
     ctx.save();
     ctx.fillStyle = 'white';
     ctx.font = `${px(80)}px sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(countdownText(), viewW / 2, viewH / 2);
+    ctx.fillText(text, viewW / 2, viewH / 2);
     ctx.restore();
 }
 
@@ -273,8 +273,9 @@ function drawScene() {
     drawLanes();
     for (let i = fallingObjs.length - 1; i >= 0; i--) fallingObjs[i].draw(); // 先に届くノーツを手前（上）に重ねる
     drawHitZone();
-    drawCombo();
+    // 再開時のカウントダウン中は、数字が並んで紛らわしいのでコンボを出さない
+    const count = countdownText();
+    if (count) drawCountdown(count); else drawCombo();
     judgeTexts.forEach(t => t.draw());
     drawHud();
-    drawCountdown();
 }

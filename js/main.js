@@ -3,12 +3,13 @@
 window.addEventListener('resize', () => {
     resizeCanvasVars();
     updateConfigUI();
+    if (gameStarted) drawScene(); // canvas は大きさを変えると消えるので、一時停止中でも描き直す
 });
 
 document.getElementById('startBtn').onclick = startGame;
 document.getElementById('loadLastBtn').onclick = applyLastConfig;
 document.getElementById('keyCaptureBtn').onclick = () => { if (keyCapture) endKeyCapture(true); else startKeyCapture(); };
-document.getElementById('pauseBtn').onclick = () => { if (gameStarted && !isPaused) pauseGame(); };
+document.getElementById('pauseBtn').onclick = pauseGame;
 document.getElementById('resumeBtn').onclick = resumeGame;
 document.getElementById('restartBtn').onclick = restartGame;
 document.getElementById('backToStartBtn').onclick = backToStartScreen;

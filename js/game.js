@@ -17,6 +17,7 @@ let maxCombo = 0; // 最大コンボ数
 let isResultShown = false; // リザルト画面表示中フラグ
 let laneFlash = []; // レーンを押した時の光る残り時間（秒）
 let playTimeMs = 0; // ゲーム内の時刻（ms）。0 がプレイ開始の拍で、開始前のカウントダウン中は負の値。一時停止中は進まない
+let startAtMs = 0; // カウントダウンが終わってノーツが動き出す時刻（開始時は 0、再開時は一時停止した時刻）
 let audioWaitMs = 0; // 音の準備ができるまで開始を待つ残り時間
 let nextHitMs = 0; // 次に生成するノーツが判定バーに届く時刻（playTimeMs と同じ基準）
 
@@ -27,6 +28,11 @@ let prevCols = []; // 2つ前に生成した列番号
 
 // 判定結果を表示するための変数
 let judgeTexts = []; // 判定テキストの配列
+
+// ノーツの位置を決める時刻。カウントダウン中は、動き出す時刻で止めておく
+function noteTimeMs() {
+    return Math.max(playTimeMs, startAtMs);
+}
 
 // 落下オブジェクト（ノーツ）
 // 高さは持たず、判定バーに届く時刻から毎回計算する。毎フレーム少しずつ動かすと、フレームの区切りの分だけ拍からずれ、
@@ -42,7 +48,7 @@ class Falling {
 
     // 今の中心の高さ（平面の座標。判定にはこれを使う）
     get centerY() {
-        return barY - (this.hitMs - playTimeMs) / 1000 * fallingSpeed * FRAME_BASE;
+        return barY - (this.hitMs - noteTimeMs()) / 1000 * fallingSpeed * FRAME_BASE;
     }
 
     // 今の上端の高さ
@@ -143,7 +149,7 @@ function advanceGame(dt) {
     scheduleBeats();
 
     // 判定バーに届くまでの時間が、画面上端からの落下時間になったノーツを生成
-    while (nextHitMs - playTimeMs <= travelTimeMs(fallingSpeed)) {
+    while (nextHitMs - noteTimeMs() <= travelTimeMs(fallingSpeed)) {
         spawn(nextHitMs);
         nextHitMs += spawnIntervalMs;
     }
@@ -151,7 +157,7 @@ function advanceGame(dt) {
     for (let i = fallingObjs.length - 1; i >= 0; i--) {
         const obj = fallingObjs[i];
         // オートプレイ：判定バーの中央に来たら自動で叩く（描画が遅い環境で行き過ぎていても、必ず中央＝PERFECTで判定する）
-        if (autoPlay && !obj.hit && obj.hitMs <= playTimeMs) {
+        if (autoPlay && !obj.hit && obj.hitMs <= noteTimeMs()) {
             obj.hit = true;
             judgeHit(obj, barY);
         }
@@ -239,6 +245,7 @@ document.addEventListener('contextmenu', e => { if (gameStarted) e.preventDefaul
 // レーンを押した時の判定（キー・タッチ共通）
 function hitLane(col) {
     laneFlash[col] = LANE_FLASH_SEC;
+    if (playTimeMs < startAtMs) return; // カウントダウン中は判定しない（止まっているノーツを狙って叩けてしまうため）
     for (const obj of fallingObjs) {
         if (!obj.hit && !obj.missed && obj.column === col) {
             // 判定バーから離れすぎているノーツは無視（ミスにしない・ノーツも消費しない）
@@ -299,27 +306,39 @@ function startGame() {
     beginPlay();
 }
 
-// カウントダウンから始める
-const COUNT_STEP_MS = 800; // ms指定時のカウントダウンの数字1つぶんの長さ
+// 最初の拍からプレイを始める
 function beginPlay() {
-    // BPM指定時は手拍子を4回（音を予約するための余裕を少し足す）、ms指定時は 3・2・1・スタート! の後に始まる
-    playTimeMs = -(intervalMode === 'bpm' ? COUNT_IN_BEATS * 60000 / bpm + 100 : 4 * COUNT_STEP_MS);
-    nextBeat = -COUNT_IN_BEATS;
+    startAtMs = 0;
     nextHitMs = firstHitMs();
-    audioWaitMs = 500;
     gameStarted = true;
+    startCountdown();
+}
+
+// startAtMs の手前まで時刻を戻して、カウントダウンから進める（ゲーム開始時と、一時停止からの再開時）
+const COUNT_STEP_MS = 800; // ms指定時のカウントダウンの数字1つぶんの長さ
+function startCountdown() {
+    if (intervalMode === 'bpm') {
+        // 直前の4拍で手拍子を鳴らす。再開時も、止める前と同じ拍に乗る（音を予約するための余裕を少し足す）
+        const beatMs = 60000 / bpm;
+        nextBeat = Math.ceil(startAtMs / beatMs) - COUNT_IN_BEATS;
+        playTimeMs = nextBeat * beatMs - 100;
+    } else {
+        playTimeMs = startAtMs - 4 * COUNT_STEP_MS; // 3・2・1・スタート!
+    }
+    audioWaitMs = 500;
     setPlayingUI(true);
     startLoop();
 }
 
 // カウントダウンで画面中央に出す文字（なければ空文字）
 function countdownText() {
-    if (playTimeMs >= 0) return '';
+    if (playTimeMs >= startAtMs) return '';
     if (intervalMode === 'bpm') {
-        const n = Math.ceil(-playTimeMs / (60000 / bpm)); // 手拍子に合わせて 4・3・2・1
+        const beatMs = 60000 / bpm;
+        const n = Math.ceil(startAtMs / beatMs) - Math.floor(playTimeMs / beatMs); // 手拍子に合わせて 4・3・2・1
         return n <= COUNT_IN_BEATS ? String(n) : '';
     }
-    const n = Math.ceil(-playTimeMs / COUNT_STEP_MS) - 1;
+    const n = Math.ceil((startAtMs - playTimeMs) / COUNT_STEP_MS) - 1;
     return n > 0 ? String(n) : 'スタート!';
 }
 
@@ -332,6 +351,7 @@ function setPlayingUI(on) {
 
 // 一時停止処理
 function pauseGame() {
+    if (!gameStarted || isPaused) return;
     isPaused = true;
     stopLoop();
     cancelBeats();
@@ -339,13 +359,14 @@ function pauseGame() {
     document.getElementById('pauseMenu').style.display = 'flex';
 }
 
-// 一時停止解除
+// 一時停止解除（カウントダウンの後、止めた所から続ける。カウントダウン中に止めていた時は、カウントダウンをやり直す）
 function resumeGame() {
     if (!isPaused) return;
     isPaused = false;
     document.getElementById('pauseMenu').style.display = 'none';
-    setPlayingUI(true);
-    startLoop();
+    getAudio(); // 電話や他のアプリに止められた音を動かし直す
+    startAtMs = noteTimeMs();
+    startCountdown();
 }
 
 // 最初からやり直し

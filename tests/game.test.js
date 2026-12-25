@@ -21,8 +21,11 @@ const dummy = new Proxy(function () {}, {
     set: () => true
 });
 
-// index.html と同じファイルを同じ順番で読み込んだゲームを作る。戻り値の関数にコードを渡すと、ゲームの中で実行した結果を返す
+// index.html と同じファイルを同じ順番で読み込んだゲームを作る。戻り値の関数にコードを渡すと、ゲームの中で実行した結果を返す。
+// 戻り値の fire(種類, イベント) で、window と document に登録されたイベントを起こせる
 function loadGame({ width = 1280, height = 720 } = {}) {
+    const listeners = {};
+    const addEventListener = (type, listener) => { (listeners[type] ??= []).push(listener); };
     const elements = {
         gameCanvas: { style: {}, getContext: () => dummy }
     };
@@ -32,11 +35,12 @@ function loadGame({ width = 1280, height = 720 } = {}) {
         document: {
             getElementById: id => elements[id] ?? dummy,
             querySelector: () => dummy,
-            addEventListener() {},
+            addEventListener,
+            hidden: false,
             body: dummy,
             documentElement: { get clientWidth() { return page.innerWidth; } }
         },
-        addEventListener() {},
+        addEventListener,
         matchMedia: () => ({ matches: false }),
         getComputedStyle: () => dummy,
         requestAnimationFrame: () => 1,
@@ -49,7 +53,9 @@ function loadGame({ width = 1280, height = 720 } = {}) {
     for (const [, src] of html.matchAll(/<script src="(js\/[^"]+)"/g)) {
         vm.runInContext(fs.readFileSync(path.join(ROOT, src), 'utf8'), page, { filename: src });
     }
-    return code => vm.runInContext(code, page);
+    const run = code => vm.runInContext(code, page);
+    run.fire = (type, event = {}) => (listeners[type] ?? []).forEach(listener => listener(event));
+    return run;
 }
 
 // 設定を変数に直接入れて、カウントダウンが終わってプレイが始まった状態にする（音は鳴らさない）
@@ -73,7 +79,7 @@ function play(run, fps, from, to) {
 
 // ===== リズム =====
 // 画面にあるノーツが、今の高さと速さから見て「いつ判定バーに届くか」（ms）
-const ARRIVALS = 'fallingObjs.map(o => playTimeMs + (barY - o.centerY) / (fallingSpeed * FRAME_BASE) * 1000)';
+const ARRIVALS = 'fallingObjs.map(o => noteTimeMs() + (barY - o.centerY) / (fallingSpeed * FRAME_BASE) * 1000)';
 
 for (const fps of [30, 60, 144]) {
     for (const bpm of [97, 140, 173]) {
@@ -116,8 +122,8 @@ test('処理落ちしてもノーツが同じ高さに重ならない', () => {
 });
 
 // 音の時計（currentTime）が約10.67msきざみでしか進まず、audioDelayMs 遅れて動き出し、画面の時計の audioSpeed 倍で進む環境をまねて、
-// カウントダウンから seconds 秒動かし、拍の音を予約した時刻（ms）を返す
-function recordBeats(fps, bpm, seconds, { audioDelayMs = 0, audioSpeed = 1 }) {
+// カウントダウンから seconds 秒動かし、拍の音を予約した時刻（ms）を返す。pauseSec 秒たったら一度止めてすぐ再開する
+function recordBeats(fps, bpm, seconds, { audioDelayMs = 0, audioSpeed = 1, pauseSec = Infinity }) {
     const run = loadGame();
     startPlaying(run, { bpm, seEnabled: true, metronomeEnabled: true });
     run(`
@@ -127,7 +133,10 @@ function recordBeats(fps, bpm, seconds, { audioDelayMs = 0, audioSpeed = 1 }) {
         playMetronomeTick = when => ticks.push(when * 1000);
         beginPlay();
     `);
-    for (let f = 0; f < seconds * fps; f++) run(`frameMs = ${f * 1000 / fps}; updateGame(frameMs);`);
+    for (let f = 0; f < seconds * fps; f++) {
+        if (f === Math.round(pauseSec * fps)) run('pauseGame(); resumeGame();');
+        run(`frameMs = ${f * 1000 / fps}; updateGame(frameMs);`);
+    }
     return { claps: [...run('claps')], ticks: [...run('ticks')] };
 }
 
@@ -168,6 +177,59 @@ test('カウントダウンの数字は、BPM指定なら手拍子に、ms指定
     assert.deepEqual([-1650, -1600, -1201, -1199, -799, -1, 0].map(text), ['', '4', '4', '3', '2', '1', '']);
     run("intervalMode = 'ms'");
     assert.deepEqual([-3200, -2399, -1599, -799, 0].map(text), ['3', '2', '1', 'スタート!', '']);
+});
+
+// ===== 一時停止と再開 =====
+test('再開すると、カウントダウンの間ノーツは止まり、止めた所から同じリズムで続く', () => {
+    const run = loadGame();
+    startPlaying(run, { autoPlay: true });
+    run('var hits = []; { const original = judgeHit; judgeHit = (o, y) => { hits.push(o.hitMs); original(o, y); }; }');
+    play(run, 60, 0, 3.07);
+    const before = run('fallingObjs.map(o => o.centerY).join()');
+    const hitCount = run('hits.length');
+    run('pauseGame()');
+    play(run, 60, 4, 5); // 一時停止中
+    run('resumeGame()');
+    play(run, 60, 10, 11);
+    assert.equal(run('fallingObjs.map(o => o.centerY).join()'), before);
+    assert.equal(run('hits.length'), hitCount);
+    play(run, 60, 11, 15);
+    const hits = run('hits');
+    assert.ok(hits.length > hitCount + 10);
+    hits.slice(1).forEach((at, i) => assert.ok(Math.abs(at - hits[i] - 200) < 0.01, `${hits[i]}ms の次が ${at}ms`));
+});
+
+test('再開のカウントダウンも手拍子が4回で、そのままメトロノームに同じ間隔でつながる', () => {
+    const { claps, ticks } = recordBeats(60, 150, 12, { pauseSec: 5.3 });
+    assert.equal(claps.length, 8);
+    const resumed = [...claps.slice(4), ...ticks.filter(at => at > claps[7])];
+    assert.ok(resumed.length > 10);
+    resumed.slice(1).forEach((at, i) => assert.ok(Math.abs(at - resumed[i] - 400) < 3, `${i + 1}回目の間隔が ${at - resumed[i]}ms`));
+});
+
+test('再開のカウントダウン中に押しても判定されない', () => {
+    const run = loadGame();
+    startPlaying(run);
+    run('nextHitMs = Infinity; fallingObjs.push(new Falling(1, 1000)); playTimeMs = 1000; pauseGame(); resumeGame(); audioWaitMs = 0;');
+    play(run, 60, 0, 1);
+    run('hitLane(1)');
+    assert.equal(run('stats.perfect + missCount'), 0);
+    run('playTimeMs = startAtMs; hitLane(1)');
+    assert.equal(run('stats.perfect'), 1);
+});
+
+test('カウントダウン中に止めて再開すると、カウントダウンをやり直す', () => {
+    for (const intervalMode of ['bpm', 'ms']) {
+        const run = loadGame();
+        startPlaying(run, { intervalMode });
+        run('beginPlay(); audioWaitMs = 0;');
+        const from = run('playTimeMs');
+        play(run, 60, 0, 1);
+        assert.ok(run('playTimeMs') > from && run('playTimeMs') < 0);
+        run('pauseGame(); resumeGame();');
+        assert.equal(run('playTimeMs'), from);
+        assert.equal(run('startAtMs'), 0);
+    }
 });
 
 // ===== 判定 =====

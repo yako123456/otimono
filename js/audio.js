@@ -76,12 +76,12 @@ function playHitSE(judge) {
     osc.stop(t + 0.12);
 }
 
-// ===== 拍に合わせて鳴らす音（開始前の手拍子と、プレイ中のメトロノーム） =====
+// ===== 拍に合わせて鳴らす音（カウントダウンの手拍子と、プレイ中のメトロノーム） =====
 // 画面の更新は間隔が揺れるので、少し先までの拍を AudioContext の時刻で予約して鳴らす。
 // ノーツと同じ playTimeMs を基準にするので、ノーツが判定バーに届くタイミングと揃う
 const METRONOME_LOOKAHEAD_MS = 120;
-const COUNT_IN_BEATS = 4; // 開始前の手拍子の回数
-let nextBeat = 0; // 次に予約する拍の番号（0 = プレイ開始の拍。開始前の手拍子は負の番号）
+const COUNT_IN_BEATS = 4; // カウントダウンの手拍子の回数
+let nextBeat = 0; // 次に予約する拍の番号（0 = プレイ開始の拍）
 let beatNodes = []; // 予約済みの音（一時停止した時に止める）
 let audioOrigin = null; // playTimeMs = 0 にあたる AudioContext の時刻（秒）
 
@@ -93,7 +93,7 @@ function scheduleBeats() {
         const beat = nextBeat++;
         if (beat * beatMs < playTimeMs - 30) continue; // 大きく遅れた拍（処理落ちの後など）は鳴らさない
         const when = Math.max(audioCtx.currentTime, audioOrigin + beat * beatMs / 1000);
-        if (beat < 0) playClap(when); else playMetronomeTick(when, beat % 4 === 0);
+        if (beat * beatMs < startAtMs) playClap(when); else playMetronomeTick(when, beat % 4 === 0);
     }
 }
 
@@ -119,5 +119,4 @@ function cancelBeats() {
     for (const node of beatNodes) { try { node.stop(0); } catch (e) { /* 既に止まっている */ } }
     beatNodes = [];
     audioOrigin = null;
-    if (bpm > 0) nextBeat = Math.ceil(playTimeMs / (60000 / bpm) - 1e-6); // 再開時はまだ鳴らしていない拍から
 }
