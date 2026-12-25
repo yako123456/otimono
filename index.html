@@ -6,7 +6,23 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="stylesheet" href="style.css" />
     <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/3.9.1/chart.min.js"></script>
-    <script src="script.js" defer></script>
+    <!-- js ファイルを読み込めなかった時は、画面上部に警告を出す（置き忘れやフォルダ違いに気づけるように） -->
+    <script>
+        window.addEventListener('error', function (e) {
+            var src = e.target && e.target.getAttribute && e.target.getAttribute('src');
+            if (!src || src.indexOf('js/') !== 0) return;
+            var el = document.getElementById('loadError');
+            el.textContent = '⚠ ' + src + ' が読み込めていません。index.html と同じ場所に js フォルダがあるか確認してください。';
+            el.style.display = 'block';
+        }, true);
+    </script>
+    <!-- 変数・関数は全ファイルで共有。defer なので上から順に実行される -->
+    <script src="js/config.js" defer></script>
+    <script src="js/audio.js" defer></script>
+    <script src="js/view.js" defer></script>
+    <script src="js/game.js" defer></script>
+    <script src="js/result.js" defer></script>
+    <script src="js/main.js" defer></script>
 </head>
 <body>
     <h1>落ち物ゲー</h1>
@@ -142,16 +158,7 @@
         <button id="backToStartBtn">スタート画面に戻る</button>
     </div>
 
-    <!-- ファイル不足・組み合わせミスの警告表示 -->
+    <!-- js ファイルを読み込めなかった時の警告表示 -->
     <div id="loadError" style="display:none; position:fixed; top:0; left:0; right:0; z-index:100; background:#b00020; color:#fff; padding:12px; font-size:16px;"></div>
-    <script>
-        window.addEventListener('load', function () {
-            if (typeof updateConfigUI !== 'function') {
-                var el = document.getElementById('loadError');
-                el.textContent = '⚠ script.js が読み込めていません。index.html と同じフォルダに「script.js」（script.js.txt ではなく）があるか確認してください。';
-                el.style.display = 'block';
-            }
-        });
-    </script>
 </body>
 </html>

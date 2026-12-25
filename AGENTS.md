@@ -13,19 +13,15 @@ PC（キーボード）とスマホ（タッチ、縦・横画面）の両方で
 ## ファイル構成
 
 - `index.html` … スタート画面（設定欄）、ゲーム画面の canvas、リザルト画面
-- `style.css` … 見た目。canvas の枠線の太さは `script.js` の `CANVAS_BORDER` と合わせる
-- `script.js` … ゲームのすべて（約1300行）。主な場所:
-  - 先頭: 設定値の変数（`columns`, `keyMap`, `fallingSpeed`, `bpm` など）と定数
-  - `resizeCanvasVars()` … 判定バーと判定範囲の位置計算
-  - `getAudio()` / `playClap()` / `scheduleMetronome()` / `playHitSE()` … 効果音・メトロノーム
-  - `drawLanes()` / `screenY()` / `depthScale()` / `projX()` … レーンの奥行き（台形）表示
-  - `class Falling` / `spawn()` … ノーツの落下と生成
-  - `updateGame()` … メインループ（requestAnimationFrame）
-  - `judgeHit()` / `hitLane()` … 判定
-  - `loadLastConfig()` / `saveLastConfig()` … 前回の設定の保存（localStorage）
-  - `parseKeys()` / `startKeyCapture()` … キー設定
-  - `validateConfig()` / `readConfig()` … 設定欄の入力チェックと読み込み
-  - `gameClear()` / `createStatsChart()` … リザルト画面
+- `style.css` … 見た目。canvas の枠線の太さは `js/view.js` の `CANVAS_BORDER` と合わせる
+- `js/config.js` … 設定画面。設定値の変数、入力チェック、キー設定、前回の設定の保存と反映
+- `js/audio.js` … 効果音・手拍子・メトロノーム
+- `js/view.js` … 画面サイズ、判定範囲の位置、奥行き（台形）表示、描画
+- `js/game.js` … ゲームの状態、ノーツ、判定、メインループ、入力、開始〜一時停止
+- `js/result.js` … リザルト画面
+- `js/main.js` … 起動時のイベント登録
+
+js はすべて `defer` の普通のスクリプトで、変数・関数は全ファイル共有のグローバル。ES モジュール（import / export）は `index.html` を直接開いた時（file://）に読み込めないので使わない。
 
 ## ゲームの仕組み（AIが勘違いしやすい点）
 

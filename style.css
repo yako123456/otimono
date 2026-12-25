@@ -5,7 +5,7 @@
     margin: 12px auto 0;
 }
 
-/* サイズ（幅・高さ）は script.js の fitCanvas() で画面に収まるよう設定 */
+/* サイズ（幅・高さ）は js/view.js の fitCanvas() で画面に収まるよう設定 */
 #gameCanvas {
     display: block;
     margin: 0;
