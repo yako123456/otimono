@@ -311,6 +311,7 @@ p {
 
 /* プレイ中：タップでのスクロール・ズーム・文字選択・長押しメニューを止める */
 body.playing {
+    min-height: 100vh; /* canvas の下の余白もタップできるので、画面の下端まで効かせる */
     touch-action: none;
     overflow: hidden;
     user-select: none;
