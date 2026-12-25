@@ -52,7 +52,7 @@ function loadGame({ width = 1280, height = 720 } = {}) {
     return code => vm.runInContext(code, page);
 }
 
-// 設定を変数に直接入れて、プレイが始まった状態にする（音は鳴らさない）
+// 設定を変数に直接入れて、カウントダウンが終わってプレイが始まった状態にする（音は鳴らさない）
 function startPlaying(run, settings = {}) {
     const defaults = {
         columns: 4, fallingSpeed: 6, intervalMode: 'bpm', bpm: 150, spawnIntervalMs: 200,
@@ -63,7 +63,7 @@ function startPlaying(run, settings = {}) {
     for (const [name, value] of Object.entries({ ...defaults, ...settings })) {
         run(`${name} = ${value === Infinity ? 'Infinity' : JSON.stringify(value)}`);
     }
-    run('getAudio = () => null; resizeCanvasVars(); beginPlay();');
+    run('getAudio = () => null; resizeCanvasVars(); beginPlay(); audioWaitMs = 0; playTimeMs = 0;');
 }
 
 // fps の画面で、from 秒から to 秒まで動かす
@@ -113,6 +113,61 @@ test('処理落ちしてもノーツが同じ高さに重ならない', () => {
     play(run, 10, 0, 5); // 1コマ100ms
     const ys = run('fallingObjs.map(o => o.centerY)');
     ys.slice(1).forEach((y, i) => assert.ok(Math.abs(ys[i] - y - 18) < 0.01)); // 50ms × 360px/秒
+});
+
+// 音の時計（currentTime）が約10.67msきざみでしか進まず、audioDelayMs 遅れて動き出し、画面の時計の audioSpeed 倍で進む環境をまねて、
+// カウントダウンから seconds 秒動かし、拍の音を予約した時刻（ms）を返す
+function recordBeats(fps, bpm, seconds, { audioDelayMs = 0, audioSpeed = 1 }) {
+    const run = loadGame();
+    startPlaying(run, { bpm, seEnabled: true, metronomeEnabled: true });
+    run(`
+        var frameMs = 0, claps = [], ticks = [];
+        audioCtx = { state: 'running', get currentTime() { return Math.max(0, Math.floor((frameMs - ${audioDelayMs}) * ${audioSpeed} / 10.67) * 10.67 / 1000); } };
+        playClap = when => claps.push(when * 1000);
+        playMetronomeTick = when => ticks.push(when * 1000);
+        beginPlay();
+    `);
+    for (let f = 0; f < seconds * fps; f++) run(`frameMs = ${f * 1000 / fps}; updateGame(frameMs);`);
+    return { claps: [...run('claps')], ticks: [...run('ticks')] };
+}
+
+for (const fps of [30, 60, 144]) {
+    for (const audioDelayMs of [0, 300]) {
+        test(`${fps}fps・音の準備に${audioDelayMs}ms：手拍子4回からメトロノームまで、同じ間隔で鳴り続ける`, () => {
+            const { claps, ticks } = recordBeats(fps, 150, 20, { audioDelayMs });
+            assert.equal(claps.length, 4);
+            assert.ok(ticks.length > 40);
+            const all = [...claps, ...ticks];
+            all.slice(1).forEach((at, i) => assert.ok(Math.abs(at - all[i] - 400) < 3, `${i + 1}回目の間隔が ${at - all[i]}ms`));
+        });
+    }
+}
+
+test('音の時計と画面の時計の進み方が少し違っても、音とノーツのずれがたまらない', () => {
+    const audioSpeed = 1.002; // 実際の機器のずれはこの10分の1以下
+    const { ticks } = recordBeats(60, 150, 30, { audioSpeed });
+    const countInMs = 4 * 400 + 100;
+    ticks.forEach((at, beat) => {
+        const gap = at / audioSpeed - (countInMs + beat * 400);
+        assert.ok(Math.abs(gap) < 15, `${beat}拍目の音が ${gap}ms ずれている`);
+    });
+});
+
+test('音を出せない環境でも、少し待ってから始まる', () => {
+    const run = loadGame();
+    startPlaying(run);
+    run('beginPlay();');
+    play(run, 60, 0, 3);
+    assert.ok(run('playTimeMs') > 0);
+});
+
+test('カウントダウンの数字は、BPM指定なら手拍子に、ms指定なら0.8秒ごとに合わせて変わる', () => {
+    const run = loadGame();
+    startPlaying(run);
+    const text = ms => run(`playTimeMs = ${ms}; countdownText()`);
+    assert.deepEqual([-1650, -1600, -1201, -1199, -799, -1, 0].map(text), ['', '4', '4', '3', '2', '1', '']);
+    run("intervalMode = 'ms'");
+    assert.deepEqual([-3200, -2399, -1599, -799, 0].map(text), ['3', '2', '1', 'スタート!', '']);
 });
 
 // ===== 判定 =====

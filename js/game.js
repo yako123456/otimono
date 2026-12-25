@@ -7,10 +7,8 @@ const FRAME_BASE = 60; // 速度・アニメーションの基準fps（旧仕様
 // ゲーム状態管理用の変数
 const fallingObjs = []; // 落下オブジェクト配列
 let score = 0; // 現在のスコア
-let gameStarted = false; // ゲーム開始フラグ
-let isCountingDown = false; // カウントダウン中フラグ
+let gameStarted = false; // ゲーム開始フラグ（開始前のカウントダウンと一時停止中も true）
 let isPaused = false; // 一時停止フラグ
-let countdownTimers = []; // カウントダウン用タイマー
 let rafId = null; // requestAnimationFrame のID
 let lastFrameTime = null; // 前フレームの時刻（ms）
 let missCount = 0; // ミス回数
@@ -18,7 +16,8 @@ let combo = 0; // 現在のコンボ数
 let maxCombo = 0; // 最大コンボ数
 let isResultShown = false; // リザルト画面表示中フラグ
 let laneFlash = []; // レーンを押した時の光る残り時間（秒）
-let playTimeMs = 0; // プレイ開始からの経過時間（一時停止中は進まない）
+let playTimeMs = 0; // ゲーム内の時刻（ms）。0 がプレイ開始の拍で、開始前のカウントダウン中は負の値。一時停止中は進まない
+let audioWaitMs = 0; // 音の準備ができるまで開始を待つ残り時間
 let nextHitMs = 0; // 次に生成するノーツが判定バーに届く時刻（playTimeMs と同じ基準）
 
 // 統計情報
@@ -115,27 +114,39 @@ function stopLoop() {
     rafId = null;
 }
 
-// ゲームループ（毎フレーム描画・判定）
+// ゲームループ（毎フレーム呼ばれる）
 function updateGame(now) {
     rafId = null;
     if (!gameStarted || isPaused) return;
 
     if (lastFrameTime === null) lastFrameTime = now;
-    const dt = Math.min((now - lastFrameTime) / 1000, 0.1); // タブ切替等の大ジャンプを抑制
+    const dt = Math.min((now - lastFrameTime) / 1000, 0.1); // 処理落ちした時の大ジャンプを抑制
     lastFrameTime = now;
+
+    // 音の時計が動き出すまで待つ（待たないと、最初の手拍子だけ遅れて鳴る）。音を出せない環境では時間切れで始める
+    if (audioWaitMs > 0 && !isAudioRunning()) audioWaitMs -= dt * 1000;
+    else advanceGame(dt);
+    drawScene();
+
+    const cleared = clearMode === 'combo' ? combo >= clearCombo : score >= clearScore;
+    if (cleared) {
+        gameClear();
+        return;
+    }
+    rafId = requestAnimationFrame(updateGame);
+}
+
+// ゲームの時間を dt 秒進める
+function advanceGame(dt) {
+    audioWaitMs = 0;
     playTimeMs += dt * 1000;
-    scheduleMetronome();
+    scheduleBeats();
 
     // 判定バーに届くまでの時間が、画面上端からの落下時間になったノーツを生成
     while (nextHitMs - playTimeMs <= travelTimeMs(fallingSpeed)) {
         spawn(nextHitMs);
         nextHitMs += spawnIntervalMs;
     }
-
-    for (let i = 0; i < columns; i++) laneFlash[i] = Math.max(0, (laneFlash[i] || 0) - dt);
-
-    ctx.clearRect(0, 0, viewW, viewH);
-    drawLanes();
 
     for (let i = fallingObjs.length - 1; i >= 0; i--) {
         const obj = fallingObjs[i];
@@ -145,42 +156,13 @@ function updateGame(now) {
             judgeHit(obj, barY);
         }
         obj.checkMiss();
-        obj.draw();
         // 画面外に出たら削除（判定調整でミス判定がまだ済んでいないものは残す）
         if (obj.topY > viewH + 100 && (obj.hit || obj.missed)) fallingObjs.splice(i, 1);
     }
 
-    drawHitZone();
-    drawCombo();
-
-    for (let i = judgeTexts.length - 1; i >= 0; i--) {
-        const judgeText = judgeTexts[i];
-        judgeText.update(dt);
-        judgeText.draw();
-        if (judgeText.life <= 0) judgeTexts.splice(i, 1);
-    }
-
-    // スコア・ミス数・コンボ表示
-    ctx.fillStyle = 'white';
-    ctx.font = `${px(17)}px sans-serif`;
-    ctx.textAlign = 'start';
-    ctx.fillText(`Score: ${score}`, px(12), px(26));
-    ctx.fillText(`Miss: ${missCount}`, px(12), px(47));
-    ctx.fillText(clearMode === 'combo' ? `Combo: ${combo} / ${clearCombo}` : `Combo: ${combo}`, px(12), px(68));
-    if (autoPlay) {
-        ctx.save();
-        ctx.fillStyle = 'orange';
-        ctx.textAlign = 'right';
-        ctx.fillText('AUTO', viewW - px(12), 56 + px(17)); // 右上の一時停止ボタンの下
-        ctx.restore();
-    }
-
-    const cleared = clearMode === 'combo' ? combo >= clearCombo : score >= clearScore;
-    if (cleared) {
-        gameClear();
-        return;
-    }
-    rafId = requestAnimationFrame(updateGame);
+    for (let i = 0; i < columns; i++) laneFlash[i] = Math.max(0, (laneFlash[i] || 0) - dt);
+    judgeTexts.forEach(t => t.update(dt));
+    judgeTexts = judgeTexts.filter(t => t.life > 0);
 }
 
 // ノーツを叩いた時の判定（center: 叩いた時のノーツの中心の高さ）
@@ -222,7 +204,7 @@ document.addEventListener('keydown', e => {
         return;
     }
     if (isPaused) return;
-    if (!gameStarted && !isCountingDown && e.code === 'Space') {
+    if (!gameStarted && e.code === 'Space') {
         // 設定欄に入力中のスペースではスタートしない
         const tag = e.target && e.target.tagName;
         if (tag === 'INPUT' || tag === 'SELECT' || tag === 'BUTTON') return;
@@ -271,11 +253,8 @@ function hitLane(col) {
 // 状態リセット（共通）
 function resetState() {
     stopLoop();
-    cancelMetronome();
-    countdownTimers.forEach(clearTimeout);
-    countdownTimers = [];
+    cancelBeats();
     gameStarted = false;
-    isCountingDown = false;
     isPaused = false;
     score = 0;
     missCount = 0;
@@ -283,7 +262,7 @@ function resetState() {
     maxCombo = 0;
     stats = { fast: 0, perfect: 0, late: 0, miss: 0 };
     fallingObjs.length = 0;
-    judgeTexts.length = 0;
+    judgeTexts = [];
     lastCols = [];
     prevCols = [];
     laneFlash = [];
@@ -301,7 +280,7 @@ function firstHitMs() {
 
 // ゲーム開始（設定値取得・初期化・カウントダウン）
 function startGame() {
-    if (gameStarted || isCountingDown) return; // 二重スタート防止
+    if (gameStarted) return; // 二重スタート防止
     // 設定に不正な値があれば開始せず、最初のエラー欄にカーソルを移す
     const config = validateConfig();
     if (!config) {
@@ -316,52 +295,32 @@ function startGame() {
     startScreen.style.display = 'none';
     canvas.style.display = 'block';
     resizeCanvasVars(); // canvas表示後・列数確定後にサイズ再計算
-    ctx.clearRect(0, 0, viewW, viewH);
-    isCountingDown = true;
     getAudio(); // ユーザー操作中に音声を有効化（ブラウザの自動再生制限対策）
-    if (intervalMode === 'bpm') {
-        bpmCountIn();
-    } else {
-        countdown(3);
-    }
+    beginPlay();
 }
 
-// プレイ開始（カウントダウン終了時）
+// カウントダウンから始める
+const COUNT_STEP_MS = 800; // ms指定時のカウントダウンの数字1つぶんの長さ
 function beginPlay() {
-    countdownTimers = [];
-    ctx.clearRect(0, 0, viewW, viewH);
-    isCountingDown = false;
+    // BPM指定時は手拍子を4回（音を予約するための余裕を少し足す）、ms指定時は 3・2・1・スタート! の後に始まる
+    playTimeMs = -(intervalMode === 'bpm' ? COUNT_IN_BEATS * 60000 / bpm + 100 : 4 * COUNT_STEP_MS);
+    nextBeat = -COUNT_IN_BEATS;
+    nextHitMs = firstHitMs();
+    audioWaitMs = 500;
     gameStarted = true;
     setPlayingUI(true);
-    playTimeMs = 0;
-    nextHitMs = firstHitMs();
-    nextBeatIndex = 0;
     startLoop();
 }
 
-// カウントダウン表示（3,2,1,スタート）※ms指定時
-function countdown(n) {
-    if (n > 0) {
-        drawCountText(n);
-        countdownTimers.push(setTimeout(() => countdown(n - 1), 800));
-    } else {
-        drawCountText('スタート!');
-        countdownTimers.push(setTimeout(beginPlay, 800));
+// カウントダウンで画面中央に出す文字（なければ空文字）
+function countdownText() {
+    if (playTimeMs >= 0) return '';
+    if (intervalMode === 'bpm') {
+        const n = Math.ceil(-playTimeMs / (60000 / bpm)); // 手拍子に合わせて 4・3・2・1
+        return n <= COUNT_IN_BEATS ? String(n) : '';
     }
-}
-
-// BPMの4分間隔で手拍子4回（4,3,2,1）→次の拍でスタート ※BPM指定時
-function bpmCountIn() {
-    const beatMs = 60000 / bpm;
-    const leadMs = 100; // 音のスケジュール用の少しの余裕
-    const ac = getAudio();
-    const audioStart = ac ? ac.currentTime + leadMs / 1000 : 0;
-    drawCountText('');
-    for (let i = 0; i < 4; i++) {
-        if (ac) playClap(audioStart + i * beatMs / 1000); // 音は正確な時刻で予約
-        countdownTimers.push(setTimeout(() => drawCountText(4 - i), leadMs + i * beatMs));
-    }
-    countdownTimers.push(setTimeout(beginPlay, leadMs + 4 * beatMs));
+    const n = Math.ceil(-playTimeMs / COUNT_STEP_MS) - 1;
+    return n > 0 ? String(n) : 'スタート!';
 }
 
 // プレイ中の表示切替（一時停止ボタンの表示、タップでのスクロール・ズーム防止）
@@ -375,7 +334,7 @@ function setPlayingUI(on) {
 function pauseGame() {
     isPaused = true;
     stopLoop();
-    cancelMetronome();
+    cancelBeats();
     setPlayingUI(false);
     document.getElementById('pauseMenu').style.display = 'flex';
 }

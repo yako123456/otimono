@@ -241,14 +241,40 @@ function drawCombo() {
     ctx.restore();
 }
 
+// スコア・ミス数・コンボ表示
+function drawHud() {
+    ctx.fillStyle = 'white';
+    ctx.font = `${px(17)}px sans-serif`;
+    ctx.textAlign = 'start';
+    ctx.fillText(`Score: ${score}`, px(12), px(26));
+    ctx.fillText(`Miss: ${missCount}`, px(12), px(47));
+    ctx.fillText(clearMode === 'combo' ? `Combo: ${combo} / ${clearCombo}` : `Combo: ${combo}`, px(12), px(68));
+    if (autoPlay) {
+        ctx.fillStyle = 'orange';
+        ctx.textAlign = 'right';
+        ctx.fillText('AUTO', viewW - px(12), 56 + px(17)); // 右上の一時停止ボタンの下
+    }
+}
+
 // カウントダウン用の大きい文字を描画
-function drawCountText(text) {
-    ctx.clearRect(0, 0, viewW, viewH);
+function drawCountdown() {
+    ctx.save();
     ctx.fillStyle = 'white';
     ctx.font = `${px(80)}px sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(text, viewW / 2, viewH / 2);
-    ctx.textAlign = 'start';
-    ctx.textBaseline = 'alphabetic';
+    ctx.fillText(countdownText(), viewW / 2, viewH / 2);
+    ctx.restore();
+}
+
+// 今の状態を1枚描く（時間は進めない）
+function drawScene() {
+    ctx.clearRect(0, 0, viewW, viewH);
+    drawLanes();
+    for (let i = fallingObjs.length - 1; i >= 0; i--) fallingObjs[i].draw(); // 先に届くノーツを手前（上）に重ねる
+    drawHitZone();
+    drawCombo();
+    judgeTexts.forEach(t => t.draw());
+    drawHud();
+    drawCountdown();
 }

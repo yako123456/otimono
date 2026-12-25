@@ -5,10 +5,10 @@ let statsChartInstance = null; // Chart.js のインスタンス
 // クリア時の処理（リザルト画面をcanvasの上に表示）
 function gameClear() {
     stopLoop();
-    cancelMetronome();
+    cancelBeats();
     gameStarted = false;
     setPlayingUI(false);
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.clearRect(0, 0, viewW, viewH);
 
     document.getElementById('resultScore').textContent = score;
     document.getElementById('resultMiss').textContent = missCount;
