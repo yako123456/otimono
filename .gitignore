@@ -1,0 +1,2 @@
+# 個人用の Claude Code 設定（許可したコマンドなど）は公開しない
+.claude/settings.local.json

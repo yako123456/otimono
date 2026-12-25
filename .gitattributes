@@ -1,0 +1,2 @@
+# 改行コードは Windows でも LF にそろえる（CRLF と混ざると、変更していない行まで差分に出るため）
+* text=auto eol=lf

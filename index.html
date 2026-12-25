@@ -1,16 +1,37 @@
 <!DOCTYPE html>
-<html>
+<html lang="ja">
 <head>
     <meta charset="UTF-8" />
     <title>落ち物ゲー</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="stylesheet" href="style.css" />
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/3.9.1/chart.min.js"></script>
-    <script src="script.js" defer></script>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23222'/%3E%3Cpath d='M2 4.5h5' stroke='%23ff3b3b' stroke-width='3'/%3E%3Cpath d='M9 8h5' stroke='%23fff' stroke-width='3'/%3E%3Cpath d='M1.5 13h13' stroke='%23ffd400' stroke-width='2'/%3E%3C/svg%3E" />
+    <!-- 見た目を大きく変えて公開する時は、?v= の番号を増やす（ブラウザに10分残る古い style.css と混ざると、表示が崩れるため） -->
+    <link rel="stylesheet" href="style.css?v=2" />
+    <!-- js ファイルを読み込めなかった時は、画面上部に警告を出す（置き忘れやフォルダ違いに気づけるように） -->
+    <script>
+        window.addEventListener('error', function (e) {
+            var src = e.target && e.target.getAttribute && e.target.getAttribute('src');
+            if (!src || src.indexOf('js/') !== 0) return;
+            var el = document.getElementById('loadError');
+            el.textContent = '⚠ ' + src + ' が読み込めていません。index.html と同じ場所に js フォルダがあるか確認してください。';
+            el.style.display = 'block';
+        }, true);
+    </script>
+    <!-- 変数・関数は全ファイルで共有。defer なので上から順に実行される -->
+    <script src="js/config.js" defer></script>
+    <script src="js/audio.js" defer></script>
+    <script src="js/view.js" defer></script>
+    <script src="js/game.js" defer></script>
+    <script src="js/result.js" defer></script>
+    <script src="js/main.js" defer></script>
 </head>
 <body>
-    <h1>落ち物ゲー</h1>
-    <p>Pキー・Escキー・右上の⏸ボタンで停止／再開</p>
+    <!-- プレイ中の見出し。残りの高さがゲーム画面になる（js/view.js の fitCanvas()） -->
+    <!-- class="for-keys" はキー操作の時だけ、class="for-touch" はタッチ操作の時だけ表示する説明 -->
+    <header id="playHeader">
+        <h1>落ち物ゲー</h1>
+        <p><span class="for-keys">Pキー・Escキー・</span>右上の⏸ボタンで停止／再開</p>
+    </header>
     <div id="gameWrap">
         <canvas id="gameCanvas" style="display:none;"></canvas>
         <!-- 一時停止ボタン（スマホなどキーボードがない時用。プレイ中のみ表示） -->
@@ -24,134 +45,186 @@
                 <div>ミス回数: <span id="resultMiss">0</span></div>
                 <div>最大コンボ: <span id="resultMaxCombo">0</span></div>
             </div>
-            <div id="resultChartBox"><canvas id="statsChart"></canvas></div>
+            <table id="judgeCounts" aria-label="判定ごとの回数"></table>
             <div class="result-buttons">
-                <button id="resultRetryBtn" class="btn-primary">もう一度（Space）</button>
+                <button id="resultRetryBtn" class="btn-primary">もう一度<span class="for-keys">（Space）</span></button>
                 <button id="resultBackBtn">スタート画面に戻る</button>
             </div>
         </div>
     </div>
 
     <div id="startScreen">
-        <button id="loadLastBtn" type="button">前回プレイした設定を反映</button>
-        <h2>スペースキーまたは下のボタンでスタート！</h2>
-        <form id="configForm" novalidate>
-            <div>
-                <label>反応するキー（例: DFJK、D F Space J K）: </label>
-                <input type="text" id="keyConfig" value="D,F,J,K" />
-                <button type="button" id="keyCaptureBtn">キーを押して設定</button>
-            </div>
-            <div>
-                <label>落下速度: </label>
-                <input type="number" id="speedConfig" value="6" min="1" max="20" />
-                <span id="speedPreview"></span>
-                <details id="speedTableBox">
-                    <summary>速度の目安</summary>
-                    <table id="speedTable" style="margin:4px auto; border-collapse:collapse; font-size:14px;"></table>
-                </details>
-            </div>
-            <div>
-                <label>間隔の指定方法: </label>
-                <label><input type="radio" name="intervalMode" value="ms" /> ms指定</label>
-                <label><input type="radio" name="intervalMode" value="bpm" checked /> BPM指定</label>
-            </div>
-            <div id="msRow">
-                <label>落下間隔（ms）: </label>
-                <input type="number" id="intervalConfig" value="200" min="50" max="2000" />
-            </div>
-            <div id="bpmRow">
-                <label>BPM: </label>
-                <input type="number" id="bpmConfig" value="150" min="30" max="400" />
-                <label> ノーツ間隔: </label>
-                <select id="divisionConfig">
-                    <option value="2">2分音符</option>
-                    <option value="4">4分音符</option>
-                    <option value="8" selected>8分音符</option>
-                    <option value="12">8分3連符</option>
-                    <option value="16">16分音符</option>
-                </select>
-                <span id="intervalPreview"></span>
-                <label><input type="checkbox" id="metronomeConfig" /> プレイ中ずっとメトロノームを鳴らす</label>
-            </div>
-            <div>
-                <label>クリア条件: </label>
-                <label><input type="radio" name="clearMode" value="combo" checked /> コンボ数</label>
-                <label><input type="radio" name="clearMode" value="score" /> スコア</label>
-            </div>
-            <div id="clearComboRow">
-                <label>クリアコンボ数: </label>
-                <input type="number" id="clearComboConfig" value="50" min="1" max="10000" />
-            </div>
-            <div id="clearScoreRow">
-                <label>クリアスコア: </label>
-                <input type="number" id="clearScoreConfig" value="100" min="1" max="10000" />
-            </div>
-            <div id="touchRow">
-                <strong>スマホ用:</strong>
-                <label><input type="checkbox" id="touchConfig" /> タッチ操作で遊ぶ</label>
-                <span id="laneCountRow">
-                    <label>レーン数: </label>
-                    <select id="laneCountConfig">
-                        <option value="2">2K</option>
-                        <option value="3">3K</option>
-                        <option value="4" selected>4K</option>
-                        <option value="5">5K</option>
-                        <option value="6">6K</option>
-                        <option value="7">7K</option>
-                        <option value="8">8K</option>
-                    </select>
-                </span>
-            </div>
-            <div>
-                <label><input type="checkbox" id="chordConfig" /> 同時押しを混ぜる</label>
-                <span id="chordRateRow">
-                    <label>確率（%）: </label>
-                    <input type="number" id="chordRateConfig" value="20" min="1" max="100" />
-                </span>
-            </div>
-            <div>
-                <label><input type="checkbox" id="sameLaneConfig" /> 同じレーンに連続で落ちてくるのを許可（OFF：直近2回のレーンを避ける）</label>
-            </div>
-            <div>
-                <label>判定調整（ms）: </label>
-                <input type="number" id="judgeOffsetConfig" value="0" min="-200" max="200" step="5" />
-                <span>LATEが多い→プラス／FASTが多い→マイナス</span>
-            </div>
-            <div>
-                <label><input type="checkbox" id="depthConfig" checked /> レーンに奥行きをつける（奥から手前に流れてくる見た目）</label>
-            </div>
-            <div>
-                <label><input type="checkbox" id="seConfig" checked /> 効果音・手拍子</label>
-            </div>
-            <div>
-                <label>コンボ表示の濃さ: </label>
-                <input type="range" id="comboOpacityConfig" min="0" max="100" step="5" value="85" style="vertical-align:middle;" />
-                <span id="comboOpacityValue">85%</span>
-            </div>
-            <div>
-                <label><input type="checkbox" id="autoPlayConfig" /> オートプレイ（プレビュー：自動で全部PERFECT）</label>
-            </div>
-        </form>
-        <button id="startBtn">スタート</button>
+        <div class="start-body">
+            <header class="start-header">
+                <div>
+                    <h1>落ち物ゲー</h1>
+                    <p>ノーツが判定バーに重なったら、<wbr />そのレーン<span class="for-keys">のキーを押す</span><span class="for-touch">をタップする</span></p>
+                </div>
+                <!-- 今の設定でのレーンとキーの見本（js/config.js の drawLanePreview()） -->
+                <div id="lanePreview" aria-hidden="true"></div>
+            </header>
+
+            <!-- 設定欄。範囲（min / max）と初期値（value / checked）はここにだけ書く。中の入力欄は自動で範囲チェック・保存される -->
+            <!-- 1行 = .row。左に項目名、右の div に入力欄と説明を置く（入力エラーは右の div の中に出る） -->
+            <form id="configForm" novalidate>
+                <section class="group-play">
+                    <h2>操作</h2>
+                    <div class="row" id="keyRow">
+                        <label for="keyConfig">反応するキー</label>
+                        <div>
+                            <input type="text" id="keyConfig" value="D,F,J,K" />
+                            <button type="button" id="keyCaptureBtn">キーを押して設定</button>
+                            <small>左のレーンから順に。例: DFJK、D F Space J K</small>
+                        </div>
+                    </div>
+                    <div class="row" id="touchRow">
+                        <label for="touchConfig">スマホ用</label>
+                        <div>
+                            <label><input type="checkbox" id="touchConfig" /> タッチ操作で遊ぶ</label>
+                            <span id="laneCountRow">
+                                <label for="laneCountConfig">レーン数</label>
+                                <select id="laneCountConfig">
+                                    <option value="2">2K</option>
+                                    <option value="3">3K</option>
+                                    <option value="4" selected>4K</option>
+                                    <option value="5">5K</option>
+                                    <option value="6">6K</option>
+                                    <option value="7">7K</option>
+                                    <option value="8">8K</option>
+                                </select>
+                            </span>
+                        </div>
+                    </div>
+                    <div class="row">
+                        <label for="judgeOffsetConfig">判定調整（ms）</label>
+                        <div>
+                            <input type="number" id="judgeOffsetConfig" value="0" min="-200" max="200" step="5" />
+                            <small><span>LATEが多い→プラス／</span><span>FASTが多い→マイナス</span></small>
+                        </div>
+                    </div>
+                    <div class="row">
+                        <label for="autoPlayConfig">オートプレイ</label>
+                        <div>
+                            <label><input type="checkbox" id="autoPlayConfig" /> 自動で全部PERFECT</label>
+                            <small>設定の見え方を確かめたい時に</small>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="group-notes">
+                    <h2>ノーツ</h2>
+                    <div class="row">
+                        <label for="speedConfig">落下速度</label>
+                        <div>
+                            <input type="number" id="speedConfig" value="6" min="1" max="20" />
+                            <span id="speedPreview"></span>
+                            <details id="speedTableBox">
+                                <summary>速度の目安</summary>
+                                <table id="speedTable"></table>
+                            </details>
+                        </div>
+                    </div>
+                    <div class="row">
+                        <label><input type="radio" name="intervalMode" value="bpm" checked /> BPM指定</label>
+                        <div id="bpmRow">
+                            <input type="number" id="bpmConfig" value="150" min="30" max="400" aria-label="BPM" />
+                            <span>
+                                <label for="divisionConfig">ノーツ間隔</label>
+                                <select id="divisionConfig">
+                                    <option value="2">2分音符</option>
+                                    <option value="4">4分音符</option>
+                                    <option value="8" selected>8分音符</option>
+                                    <option value="12">8分3連符</option>
+                                    <option value="16">16分音符</option>
+                                </select>
+                            </span>
+                            <span id="intervalPreview"></span>
+                        </div>
+                    </div>
+                    <div class="row">
+                        <label><input type="radio" name="intervalMode" value="ms" /> ms指定</label>
+                        <div id="msRow">
+                            <input type="number" id="intervalConfig" value="200" min="50" max="2000" aria-label="落下間隔（ms）" />
+                            <span>ms間隔</span>
+                        </div>
+                    </div>
+                    <div class="row">
+                        <label for="chordConfig">同時押し</label>
+                        <div>
+                            <label><input type="checkbox" id="chordConfig" /> 混ぜる</label>
+                            <span id="chordRateRow">
+                                <label for="chordRateConfig">確率（%）</label>
+                                <input type="number" id="chordRateConfig" value="20" min="1" max="100" />
+                            </span>
+                        </div>
+                    </div>
+                    <div class="row">
+                        <label for="sameLaneConfig">同じレーンの連続</label>
+                        <div>
+                            <label><input type="checkbox" id="sameLaneConfig" /> 許可する</label>
+                            <small>OFF：直近2回のレーンを避ける</small>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="group-clear">
+                    <h2>クリア条件</h2>
+                    <div class="row">
+                        <label><input type="radio" name="clearMode" value="combo" checked /> コンボ数</label>
+                        <div id="clearComboRow">
+                            <input type="number" id="clearComboConfig" value="50" min="1" max="10000" data-integer aria-label="クリアコンボ数" />
+                            <span>コンボでクリア</span>
+                        </div>
+                    </div>
+                    <div class="row">
+                        <label><input type="radio" name="clearMode" value="score" /> スコア</label>
+                        <div id="clearScoreRow">
+                            <input type="number" id="clearScoreConfig" value="100" min="1" max="10000" aria-label="クリアスコア" />
+                            <span>点でクリア</span>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="group-look">
+                    <h2>表示と音</h2>
+                    <div class="row">
+                        <label for="depthConfig">奥行き</label>
+                        <div><label><input type="checkbox" id="depthConfig" checked /> 奥から流れてくる見た目</label></div>
+                    </div>
+                    <div class="row">
+                        <label for="comboOpacityConfig">コンボ表示の濃さ</label>
+                        <div>
+                            <input type="range" id="comboOpacityConfig" min="0" max="100" step="5" value="85" />
+                            <span id="comboOpacityValue">85%</span>
+                        </div>
+                    </div>
+                    <div class="row">
+                        <label for="seConfig">効果音・手拍子</label>
+                        <div><label><input type="checkbox" id="seConfig" checked /> 鳴らす</label></div>
+                    </div>
+                    <div class="row" id="metronomeRow">
+                        <label for="metronomeConfig">メトロノーム</label>
+                        <div><label><input type="checkbox" id="metronomeConfig" /> プレイ中ずっと鳴らす（BPM指定の時）</label></div>
+                    </div>
+                </section>
+            </form>
+        </div>
+
+        <!-- 設定欄をスクロールしても、いつも画面の下に出しておく -->
+        <div class="start-actions">
+            <button id="loadLastBtn" type="button">前回プレイした<wbr />設定を反映</button>
+            <button id="startBtn" type="button" class="btn-primary">スタート<span class="for-keys">（Space）</span></button>
+        </div>
     </div>
 
     <div id="pauseMenu" style="display:none;">
         <h2>一時停止中</h2>
-        <button id="resumeBtn">ゲーム再開</button>
+        <button id="resumeBtn" class="btn-primary">ゲーム再開</button>
         <button id="restartBtn">最初から</button>
         <button id="backToStartBtn">スタート画面に戻る</button>
     </div>
 
-    <!-- ファイル不足・組み合わせミスの警告表示 -->
+    <!-- js ファイルを読み込めなかった時の警告表示 -->
     <div id="loadError" style="display:none; position:fixed; top:0; left:0; right:0; z-index:100; background:#b00020; color:#fff; padding:12px; font-size:16px;"></div>
-    <script>
-        window.addEventListener('load', function () {
-            if (typeof updateConfigUI !== 'function') {
-                var el = document.getElementById('loadError');
-                el.textContent = '⚠ script.js が読み込めていません。index.html と同じフォルダに「script.js」（script.js.txt ではなく）があるか確認してください。';
-                el.style.display = 'block';
-            }
-        });
-    </script>
 </body>
 </html>
