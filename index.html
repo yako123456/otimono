@@ -51,8 +51,9 @@
     <div id="startScreen">
         <button id="loadLastBtn" type="button">前回プレイした設定を反映</button>
         <h2>スペースキーまたは下のボタンでスタート！</h2>
+        <!-- 設定欄。範囲（min / max）と初期値（value / checked）はここにだけ書く。中の入力欄は自動で範囲チェック・保存される -->
         <form id="configForm" novalidate>
-            <div>
+            <div id="keyRow">
                 <label>反応するキー（例: DFJK、D F Space J K）: </label>
                 <input type="text" id="keyConfig" value="D,F,J,K" />
                 <button type="button" id="keyCaptureBtn">キーを押して設定</button>
@@ -63,7 +64,7 @@
                 <span id="speedPreview"></span>
                 <details id="speedTableBox">
                     <summary>速度の目安</summary>
-                    <table id="speedTable" style="margin:4px auto; border-collapse:collapse; font-size:14px;"></table>
+                    <table id="speedTable"></table>
                 </details>
             </div>
             <div>
@@ -96,7 +97,7 @@
             </div>
             <div id="clearComboRow">
                 <label>クリアコンボ数: </label>
-                <input type="number" id="clearComboConfig" value="50" min="1" max="10000" />
+                <input type="number" id="clearComboConfig" value="50" min="1" max="10000" data-integer />
             </div>
             <div id="clearScoreRow">
                 <label>クリアスコア: </label>
@@ -141,7 +142,7 @@
             </div>
             <div>
                 <label>コンボ表示の濃さ: </label>
-                <input type="range" id="comboOpacityConfig" min="0" max="100" step="5" value="85" style="vertical-align:middle;" />
+                <input type="range" id="comboOpacityConfig" min="0" max="100" step="5" value="85" />
                 <span id="comboOpacityValue">85%</span>
             </div>
             <div>

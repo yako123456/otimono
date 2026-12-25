@@ -218,7 +218,15 @@ p {
 }
 #configForm input[type="text"] { width: 16em; }
 #configForm input[type="number"] { width: 6em; }
-#configForm input[type="range"] { max-width: 100%; }
+#configForm input[type="range"] { max-width: 100%; vertical-align: middle; }
+/* 今のモードで使わない項目 */
+#configForm .row-off { opacity: 0.4; }
+
+/* 速度の目安の表 */
+#speedTable { margin: 4px auto; border-collapse: collapse; font-size: 14px; }
+#speedTable th, #speedTable td { padding: 1px 8px; }
+#speedTable td:last-child { text-align: left; }
+#speedTable .current { color: yellow; font-weight: bold; }
 
 /* 入力チェックのエラー表示 */
 #configForm input.invalid {

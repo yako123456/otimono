@@ -1,35 +1,50 @@
 // 設定画面：設定値の変数、入力チェック、キー設定、前回の設定の保存と反映
+// 設定項目の範囲（min / max）と初期値（value / checked）は index.html の入力欄にだけ書く
 
-// ゲーム設定用の変数
-let columns = 4; // 列数（キー数に応じて変化）
-let keyMap = { 'KeyD': 0, 'KeyF': 1, 'KeyJ': 2, 'KeyK': 3 }; // キー→列番号
-let fallingSpeed = 6; // 落下速度（60fps換算で1フレームあたりのpx。内部では px/秒 = fallingSpeed * 60）
-let spawnIntervalMs = 200; // 落下間隔（ms）。BPM指定時はBPMとノーツ間隔から計算
-let clearScore = 100; // クリアスコア
-let clearMode = 'combo'; // クリア条件（'combo' or 'score'）
-let clearCombo = 50; // クリアコンボ数
-let intervalMode = 'bpm'; // 間隔の指定方法（'ms' or 'bpm'）
-let bpm = 150; // BPM（BPM指定時）
-let seEnabled = true; // 効果音・手拍子ON/OFF
-let comboOpacity = 0.85; // 中央コンボ表示の濃さ（0〜1）
+const configForm = document.getElementById('configForm');
+
+// ゲーム設定用の変数（スタート時に readConfig() で設定欄の値が入る）
+let columns = 4; // 列数（キー数に応じて変化。スタート前の画面サイズの計算にも使う）
+let keyMap = {}; // キー→列番号
+let fallingSpeed; // 落下速度（60fps換算で1フレームあたりのpx。内部では px/秒 = fallingSpeed * 60）
+let spawnIntervalMs; // 落下間隔（ms）。BPM指定時はBPMとノーツ間隔から計算
+let clearMode; // クリア条件（'combo' or 'score'）
+let clearCombo; // クリアコンボ数
+let clearScore; // クリアスコア
+let intervalMode; // 間隔の指定方法（'ms' or 'bpm'）
+let bpm; // BPM（BPM指定時）
+let seEnabled; // 効果音・手拍子ON/OFF
+let metronomeEnabled; // プレイ中のメトロノーム（BPM指定時のみ）
+let comboOpacity; // 中央コンボ表示の濃さ（0〜1）
+let depthEnabled = true; // レーンの奥行き表示（奥が狭く、手前が広い台形のレーン）
 let autoPlay = false; // オートプレイ（プレビュー）
-let chordEnabled = false; // 同時押し（2レーン同時）を混ぜるか
-let chordRate = 0.2; // 同時押しになる確率（0〜1）
-let allowSameLane = false; // 同じレーンに連続で落ちてくるのを許可するか
+let chordEnabled; // 同時押し（2レーン同時）を混ぜるか
+let chordRate; // 同時押しになる確率（0〜1）
+let allowSameLane; // 同じレーンに連続で落ちてくるのを許可するか
 let judgeOffsetPx = 0; // 判定タイミング調整（msを落下距離に換算した値。プラス＝判定を遅らせる）
 let touchMode = false; // タッチ操作（スマホ用）。ONの時はキー設定ではなく選んだレーン数で遊ぶ
-let metronomeEnabled = false; // プレイ中のメトロノーム（BPM指定時のみ）
-let depthEnabled = true; // レーンの奥行き表示（奥が狭く、手前が広い台形のレーン）
 
 // 数値を範囲内に収める
 function clamp(v, min, max) {
     return Math.min(max, Math.max(min, v));
 }
 
-// 現在選択中の間隔指定方法
-function getIntervalMode() {
-    const checked = document.querySelector('input[name="intervalMode"]:checked');
-    return checked ? checked.value : 'ms';
+// ===== 設定欄の値の取り出し =====
+// チェックボックスがONか
+function isChecked(id) {
+    return document.getElementById(id).checked;
+}
+
+// ラジオボタンで選んでいる値
+function radioValue(name) {
+    return configForm.elements[name].value;
+}
+
+// 数値欄の値。入力途中の空欄や範囲外の値でも使えるよう、数値でなければ初期値にして、範囲内に収める
+function numberValue(id) {
+    const el = document.getElementById(id);
+    const n = el.value.trim() === '' ? NaN : Number(el.value);
+    return clamp(Number.isFinite(n) ? n : Number(el.defaultValue), Number(el.min), Number(el.max));
 }
 
 // BPMとノーツ間隔（n分音符）から生成間隔(ms)を計算
@@ -38,126 +53,101 @@ function bpmToIntervalMs(bpm, division) {
     return (60000 / bpm) * (4 / division);
 }
 
-// 現在選択中のクリア条件
-function getClearMode() {
-    const checked = document.querySelector('input[name="clearMode"]:checked');
-    return checked ? checked.value : 'combo';
+// ===== 設定画面の表示 =====
+// 今のモードで使わない項目を無効にして薄く表示する
+function setRowEnabled(rowId, on) {
+    const row = document.getElementById(rowId);
+    row.classList.toggle('row-off', !on);
+    row.querySelectorAll('input, select, button').forEach(el => { el.disabled = !on; });
 }
 
-// 設定UIの有効/無効とプレビュー表示を更新
+// 項目の有効/無効・目安・入力エラーの表示を、今の入力内容に合わせる
 function updateConfigUI() {
-    // 間隔の指定方法
-    const mode = getIntervalMode();
-    document.getElementById('intervalConfig').disabled = mode !== 'ms';
-    document.getElementById('bpmConfig').disabled = mode !== 'bpm';
-    document.getElementById('divisionConfig').disabled = mode !== 'bpm';
-    document.getElementById('metronomeConfig').disabled = mode !== 'bpm';
-    document.getElementById('msRow').style.opacity = mode === 'ms' ? 1 : 0.4;
-    document.getElementById('bpmRow').style.opacity = mode === 'bpm' ? 1 : 0.4;
+    const bpmMode = radioValue('intervalMode') === 'bpm';
+    const comboMode = radioValue('clearMode') === 'combo';
+    const touch = isChecked('touchConfig');
+    setRowEnabled('msRow', !bpmMode);
+    setRowEnabled('bpmRow', bpmMode);
+    setRowEnabled('clearComboRow', comboMode);
+    setRowEnabled('clearScoreRow', !comboMode);
+    setRowEnabled('chordRateRow', isChecked('chordConfig'));
+    setRowEnabled('keyRow', !touch); // タッチ操作ではキー設定の代わりにレーン数を選ぶ
+    setRowEnabled('laneCountRow', touch);
+    validateConfig(); // エラーがあれば各欄の下に表示
 
-    const uiBpm = clamp(Number(document.getElementById('bpmConfig').value) || 150, 30, 400);
-    const division = Number(document.getElementById('divisionConfig').value) || 8;
-    document.getElementById('intervalPreview').textContent = ` → ${Math.round(bpmToIntervalMs(uiBpm, division))}ms間隔`;
-
-    // コンボ表示の濃さ
-    document.getElementById('comboOpacityValue').textContent =
-        `${document.getElementById('comboOpacityConfig').value}%`;
-
-    // クリア条件
-    const cMode = getClearMode();
-    document.getElementById('clearComboConfig').disabled = cMode !== 'combo';
-    document.getElementById('clearScoreConfig').disabled = cMode !== 'score';
-    document.getElementById('clearComboRow').style.opacity = cMode === 'combo' ? 1 : 0.4;
-    document.getElementById('clearScoreRow').style.opacity = cMode === 'score' ? 1 : 0.4;
-
-    // 同時押し（OFFの時は確率欄を使わない）
-    const chordOn = document.getElementById('chordConfig').checked;
-    document.getElementById('chordRateConfig').disabled = !chordOn;
-    document.getElementById('chordRateRow').style.opacity = chordOn ? 1 : 0.4;
-
-    // 操作方法（タッチ操作ON：キー設定は使わずレーン数を選ぶ／OFF：キー設定の文字数がレーン数）
-    const touchOn = document.getElementById('touchConfig').checked;
-    document.getElementById('keyConfig').disabled = touchOn;
-    document.getElementById('keyCaptureBtn').disabled = touchOn;
-    document.getElementById('keyConfig').closest('div').style.opacity = touchOn ? 0.4 : 1;
-    document.getElementById('laneCountConfig').disabled = !touchOn;
-    document.getElementById('laneCountRow').style.opacity = touchOn ? 1 : 0.4;
-
-    // 入力チェック（エラーがあれば各欄の下に表示）
-    validateConfig();
+    const uiBpm = numberValue('bpmConfig');
+    const division = Number(document.getElementById('divisionConfig').value);
+    document.getElementById('intervalPreview').textContent = `→ ${Math.round(bpmToIntervalMs(uiBpm, division))}ms間隔`;
+    document.getElementById('comboOpacityValue').textContent = `${numberValue('comboOpacityConfig')}%`;
 
     // 落下速度の目安（今の画面サイズで、上端から判定バーまでの時間）
-    const h = measureCanvasHeight();
-    if (h <= 0) return;
-    const speed = clamp(Number(document.getElementById('speedConfig').value) || 6, 1, 20);
-    const beatMs = 60000 / uiBpm;
-    const fmt = s => {
-        const ms = travelTimeMs(s, h);
-        let text = `約${(ms / 1000).toFixed(2)}秒`;
-        if (mode === 'bpm') text += `（${(ms / beatMs).toFixed(1)}拍）`;
-        return text;
+    const speed = numberValue('speedConfig');
+    const travelText = s => {
+        const ms = travelTimeMs(s, measureCanvasHeight());
+        return `約${(ms / 1000).toFixed(2)}秒` + (bpmMode ? `（${(ms / (60000 / uiBpm)).toFixed(1)}拍）` : '');
     };
-    document.getElementById('speedPreview').textContent = ` → 判定バーまで${fmt(speed)}`;
-
-    const rows = [1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20].map(s => {
-        const cur = s === speed ? ' style="color:yellow; font-weight:bold;"' : '';
-        return `<tr${cur}><td style="padding:1px 8px;">${s}</td><td style="padding:1px 8px; text-align:left;">${fmt(s)}</td></tr>`;
-    }).join('');
-    document.getElementById('speedTable').innerHTML =
-        `<tr><th style="padding:1px 8px;">速度</th><th style="padding:1px 8px;">判定バーまで</th></tr>${rows}`;
+    document.getElementById('speedPreview').textContent = `→ 判定バーまで${travelText(speed)}`;
+    document.getElementById('speedTable').innerHTML = '<tr><th>速度</th><th>判定バーまで</th></tr>' +
+        [1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20]
+            .map(s => `<tr${s === speed ? ' class="current"' : ''}><td>${s}</td><td>${travelText(s)}</td></tr>`).join('');
 }
 
-// ===== 前回プレイした設定の保存・反映（クッキー） =====
+// ===== 前回プレイした設定の保存・反映（localStorage） =====
+// #configForm の中の入力欄はすべて自動で保存・反映される
 const LAST_CONFIG_KEY = 'otimonoLastConfig';
-const SAVED_VALUE_IDS = ['laneCountConfig', 'keyConfig', 'speedConfig', 'intervalConfig', 'bpmConfig', 'divisionConfig', 'clearComboConfig', 'clearScoreConfig', 'comboOpacityConfig', 'chordRateConfig', 'judgeOffsetConfig'];
-const SAVED_CHECK_IDS = ['touchConfig', 'depthConfig', 'seConfig', 'autoPlayConfig', 'chordConfig', 'sameLaneConfig', 'metronomeConfig'];
 
-// クッキーから値を取り出す（なければ null）
-function readCookie(name) {
-    const hit = document.cookie.split('; ').find(c => c.startsWith(name + '='));
-    return hit ? decodeURIComponent(hit.slice(name.length + 1)) : null;
+// 保存する入力欄の一覧（ボタンは除く）
+function configInputs() {
+    return [...configForm.elements].filter(el => el.type !== 'button');
+}
+
+// 保存する時の項目名（ラジオボタンはグループの名前、それ以外は id）
+function configKey(el) {
+    return el.type === 'radio' ? el.name : el.id;
 }
 
 // 保存してある設定を読み込む（なければ・壊れていれば null）
 function loadLastConfig() {
-    let text = readCookie(LAST_CONFIG_KEY);
-    // index.html を直接開いた場合（file://）はクッキーが使えないブラウザがあるため、予備の保存先も見る
-    if (text === null) {
-        try { text = localStorage.getItem(LAST_CONFIG_KEY); } catch (e) { text = null; }
-    }
-    if (text === null) return null;
     try {
-        const data = JSON.parse(text);
+        const data = JSON.parse(localStorage.getItem(LAST_CONFIG_KEY) ?? readOldCookie());
         return data && typeof data === 'object' ? data : null;
     } catch (e) {
-        return null;
+        return null; // 保存領域を使えない環境でも、設定なしとして遊べるようにする
     }
 }
 
-// 現在のフォームの内容を保存（1年間有効）
+// 以前の版はクッキーに保存していたので、その内容も読めるようにしておく（なければ null）
+function readOldCookie() {
+    const hit = document.cookie.split('; ').find(c => c.startsWith(LAST_CONFIG_KEY + '='));
+    return hit ? decodeURIComponent(hit.slice(LAST_CONFIG_KEY.length + 1)) : null;
+}
+
+// 現在の設定欄の内容を保存
 function saveLastConfig() {
-    const data = { intervalMode: getIntervalMode(), clearMode: getClearMode() };
-    SAVED_VALUE_IDS.forEach(id => { data[id] = document.getElementById(id).value; });
-    SAVED_CHECK_IDS.forEach(id => { data[id] = document.getElementById(id).checked; });
-    const text = JSON.stringify(data);
-    document.cookie = `${LAST_CONFIG_KEY}=${encodeURIComponent(text)}; max-age=${60 * 60 * 24 * 365}; path=/; SameSite=Lax`;
-    if (readCookie(LAST_CONFIG_KEY) === null) {
-        try { localStorage.setItem(LAST_CONFIG_KEY, text); } catch (e) { /* 保存できない環境では何もしない */ }
+    const data = {};
+    for (const el of configInputs()) {
+        if (el.type === 'checkbox') data[el.id] = el.checked;
+        else if (el.type !== 'radio' || el.checked) data[configKey(el)] = el.value;
     }
+    try {
+        localStorage.setItem(LAST_CONFIG_KEY, JSON.stringify(data));
+        document.cookie = `${LAST_CONFIG_KEY}=; max-age=0; path=/`; // 以前の版の保存は消す
+    } catch (e) { /* 保存できない環境では何もしない */ }
     updateLoadLastBtn();
 }
 
-// 保存してある設定をフォームに反映
+// 保存してある設定を設定欄に反映
 function applyLastConfig() {
     const data = loadLastConfig();
     if (!data) return;
-    SAVED_VALUE_IDS.forEach(id => { if (typeof data[id] === 'string') document.getElementById(id).value = data[id]; });
-    SAVED_CHECK_IDS.forEach(id => { if (typeof data[id] === 'boolean') document.getElementById(id).checked = data[id]; });
-    for (const name of ['intervalMode', 'clearMode']) {
-        const radio = [...document.querySelectorAll(`input[name="${name}"]`)].find(r => r.value === data[name]);
-        if (radio) radio.checked = true;
+    for (const el of configInputs()) {
+        const saved = data[configKey(el)];
+        if (saved === undefined) continue; // 保存した時にはまだなかった項目
+        if (el.type === 'checkbox') el.checked = saved === true;
+        else if (el.type === 'radio') el.checked = el.checked || el.value === saved;
+        else if (el.tagName !== 'SELECT' || [...el.options].some(o => o.value === saved)) el.value = saved;
     }
-    updateConfigUI(); // 有効/無効・目安表示・入力チェックを更新
+    updateConfigUI();
 }
 
 // 保存がない時は「前回の設定」ボタンを押せなくする
@@ -167,18 +157,6 @@ function updateLoadLastBtn() {
     btn.disabled = !has;
     btn.title = has ? '' : 'まだプレイした記録がありません';
 }
-
-// ===== 入力チェック =====
-// 数値欄のルール（無効化されている欄＝今のモードで使わない欄はチェックしない）
-const NUMBER_RULES = [
-    { id: 'speedConfig', min: 1, max: 20 },
-    { id: 'intervalConfig', min: 50, max: 2000 },
-    { id: 'bpmConfig', min: 30, max: 400 },
-    { id: 'clearComboConfig', min: 1, max: 10000, integer: true },
-    { id: 'clearScoreConfig', min: 1, max: 10000 },
-    { id: 'chordRateConfig', min: 1, max: 100 },
-    { id: 'judgeOffsetConfig', min: -200, max: 200 }
-];
 
 // ===== キー設定 =====
 // キーはキーボード上の位置（KeyboardEvent.code）で判定する。設定欄には次のように書く（区切りは空白・カンマ・読点）
@@ -293,25 +271,23 @@ document.addEventListener('pointerdown', e => {
     if (keyCapture && e.target.id !== 'keyCaptureBtn') endKeyCapture(true);
 }, true);
 
+// ===== 入力チェックと読み込み =====
 // 数値欄1つをチェックしてエラーメッセージを返す（問題なければ空文字）
-function checkNumber(rule) {
-    const el = document.getElementById(rule.id);
-    if (el.disabled) return '';
-    const raw = el.value.trim();
-    const n = Number(raw);
-    if (raw === '' || !Number.isFinite(n)) return '数値を入力してください'; // 数値以外の入力は value が空になる
-    if (n < rule.min || n > rule.max) return `${rule.min}〜${rule.max} の範囲で入力してください`;
-    if (rule.integer && !Number.isInteger(n)) return '整数で入力してください';
+function checkNumber(el) {
+    if (el.disabled) return ''; // 今のモードで使わない欄
+    const n = Number(el.value);
+    if (el.value.trim() === '' || !Number.isFinite(n)) return '数値を入力してください'; // 数値以外の入力は value が空になる
+    if (n < Number(el.min) || n > Number(el.max)) return `${el.min}〜${el.max} の範囲で入力してください`;
+    if ('integer' in el.dataset && !Number.isInteger(n)) return '整数で入力してください';
     return '';
 }
 
-// 入力欄の下にエラーメッセージを表示／消去（表示用の要素は初回に自動で作る）
-function setFieldError(id, message) {
-    const input = document.getElementById(id);
-    let box = document.getElementById(id + 'Error');
+// 入力欄の下にエラーメッセージを表示／消去（表示用の要素は初回に自動で作る）。エラーがなければ true を返す
+function setFieldError(input, message) {
+    let box = document.getElementById(input.id + 'Error');
     if (!box) {
         box = document.createElement('div');
-        box.id = id + 'Error';
+        box.id = input.id + 'Error';
         box.className = 'field-error';
         input.closest('div').appendChild(box);
         input.setAttribute('aria-describedby', box.id);
@@ -320,57 +296,47 @@ function setFieldError(id, message) {
     box.style.display = message ? 'block' : 'none';
     input.classList.toggle('invalid', message !== '');
     input.setAttribute('aria-invalid', message !== '' ? 'true' : 'false');
+    return message === '';
 }
 
-// 設定フォーム全体をチェックしてエラー表示を更新。問題なければ { touch, codes, lanes } を、あれば null を返す
+// 設定欄全体をチェックしてエラー表示を更新。問題なければ { touch, codes, lanes } を、あれば null を返す
 function validateConfig() {
-    let ok = true;
-    const touch = document.getElementById('touchConfig').checked;
+    const touch = isChecked('touchConfig');
+    const keyInput = document.getElementById('keyConfig');
     // タッチ操作の時はキー設定を使わないのでチェックしない
-    const parsed = touch ? { codes: [], error: '' } : parseKeys(document.getElementById('keyConfig').value);
-    setFieldError('keyConfig', parsed.error);
-    if (parsed.error) ok = false;
-    for (const rule of NUMBER_RULES) {
-        const error = checkNumber(rule);
-        setFieldError(rule.id, error);
-        if (error) ok = false;
+    const parsed = touch ? { codes: [], error: '' } : parseKeys(keyInput.value);
+    let ok = setFieldError(keyInput, parsed.error);
+    for (const el of configForm.querySelectorAll('input[type="number"]')) {
+        if (!setFieldError(el, checkNumber(el))) ok = false;
     }
     if (!ok) return null;
-    if (touch) {
-        const lanes = clamp(Math.floor(Number(document.getElementById('laneCountConfig').value)) || 4, 1, 8);
-        return { touch: true, codes: [], lanes };
-    }
-    return { touch: false, codes: parsed.codes, lanes: parsed.codes.length };
+    const lanes = touch ? Number(document.getElementById('laneCountConfig').value) : parsed.codes.length;
+    return { touch, codes: parsed.codes, lanes };
 }
 
-// 設定フォームから値を読み込む（config: validateConfig() のチェック済みの結果）
-function readConfig(config) {
-    touchMode = config.touch;
-    columns = config.lanes;
-    keyMap = {};
-    config.codes.forEach((c, i) => { keyMap[c] = i; });
+// 設定欄の値をゲームの変数に読み込む（引数は validateConfig() のチェック済みの結果）
+function readConfig({ touch, codes, lanes }) {
+    touchMode = touch;
+    columns = lanes;
+    keyMap = Object.fromEntries(codes.map((code, i) => [code, i]));
 
-    fallingSpeed = clamp(Number(document.getElementById('speedConfig').value) || 6, 1, 20);
-    intervalMode = getIntervalMode();
-    if (intervalMode === 'bpm') {
-        bpm = clamp(Number(document.getElementById('bpmConfig').value) || 150, 30, 400);
-        const division = Number(document.getElementById('divisionConfig').value) || 8;
-        spawnIntervalMs = bpmToIntervalMs(bpm, division);
-    } else {
-        spawnIntervalMs = clamp(Number(document.getElementById('intervalConfig').value) || 200, 50, 2000);
-    }
-    clearMode = getClearMode();
-    clearScore = clamp(Number(document.getElementById('clearScoreConfig').value) || 100, 1, 10000);
-    clearCombo = clamp(Math.floor(Number(document.getElementById('clearComboConfig').value)) || 50, 1, 10000);
-    seEnabled = document.getElementById('seConfig').checked;
-    comboOpacity = clamp(Number(document.getElementById('comboOpacityConfig').value), 0, 100) / 100;
-    autoPlay = document.getElementById('autoPlayConfig').checked;
-    depthEnabled = document.getElementById('depthConfig').checked;
-    metronomeEnabled = document.getElementById('metronomeConfig').checked;
-    chordEnabled = document.getElementById('chordConfig').checked;
-    chordRate = clamp(Number(document.getElementById('chordRateConfig').value) || 20, 1, 100) / 100;
-    allowSameLane = document.getElementById('sameLaneConfig').checked;
+    fallingSpeed = numberValue('speedConfig');
+    intervalMode = radioValue('intervalMode');
+    bpm = numberValue('bpmConfig');
+    spawnIntervalMs = intervalMode === 'bpm'
+        ? bpmToIntervalMs(bpm, Number(document.getElementById('divisionConfig').value))
+        : numberValue('intervalConfig');
+    clearMode = radioValue('clearMode');
+    clearCombo = numberValue('clearComboConfig');
+    clearScore = numberValue('clearScoreConfig');
+    seEnabled = isChecked('seConfig');
+    metronomeEnabled = isChecked('metronomeConfig');
+    comboOpacity = numberValue('comboOpacityConfig') / 100;
+    depthEnabled = isChecked('depthConfig');
+    autoPlay = isChecked('autoPlayConfig');
+    chordEnabled = isChecked('chordConfig');
+    chordRate = numberValue('chordRateConfig') / 100;
+    allowSameLane = isChecked('sameLaneConfig');
     // 判定調整：ms → 落下距離(px)。オートプレイは常に見た目どおりの位置で叩くので調整しない
-    const offsetMs = clamp(Number(document.getElementById('judgeOffsetConfig').value) || 0, -200, 200);
-    judgeOffsetPx = autoPlay ? 0 : fallingSpeed * FRAME_BASE * offsetMs / 1000;
+    judgeOffsetPx = autoPlay ? 0 : fallingSpeed * FRAME_BASE * numberValue('judgeOffsetConfig') / 1000;
 }
