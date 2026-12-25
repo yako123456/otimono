@@ -83,7 +83,7 @@ function updateConfigUI() {
     // 落下速度の目安（今の画面サイズで、上端から判定バーまでの時間）
     const speed = numberValue('speedConfig');
     const travelText = s => {
-        const ms = travelTimeMs(s, measureCanvasHeight());
+        const ms = travelTimeMs(s);
         return `約${(ms / 1000).toFixed(2)}秒` + (bpmMode ? `（${(ms / (60000 / uiBpm)).toFixed(1)}拍）` : '');
     };
     document.getElementById('speedPreview').textContent = `→ 判定バーまで${travelText(speed)}`;

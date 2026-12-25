@@ -13,13 +13,13 @@ let isPaused = false; // 一時停止フラグ
 let countdownTimers = []; // カウントダウン用タイマー
 let rafId = null; // requestAnimationFrame のID
 let lastFrameTime = null; // 前フレームの時刻（ms）
-let spawnTimer = 0; // 前回生成からの経過時間（ms）
 let missCount = 0; // ミス回数
 let combo = 0; // 現在のコンボ数
 let maxCombo = 0; // 最大コンボ数
 let isResultShown = false; // リザルト画面表示中フラグ
 let laneFlash = []; // レーンを押した時の光る残り時間（秒）
 let playTimeMs = 0; // プレイ開始からの経過時間（一時停止中は進まない）
+let nextHitMs = 0; // 次に生成するノーツが判定バーに届く時刻（playTimeMs と同じ基準）
 
 // 統計情報
 let stats = { fast: 0, perfect: 0, late: 0, miss: 0 };
@@ -29,29 +29,34 @@ let prevCols = []; // 2つ前に生成した列番号
 // 判定結果を表示するための変数
 let judgeTexts = []; // 判定テキストの配列
 
-// 落下オブジェクトのクラス
+// 落下オブジェクト（ノーツ）
+// 高さは持たず、判定バーに届く時刻から毎回計算する。毎フレーム少しずつ動かすと、フレームの区切りの分だけ拍からずれ、
+// プレイ中に画面サイズが変わった時（スマホの回転など）にノーツの間隔も変わってしまうため
 class Falling {
-    // column: どの列に落ちるか
-    constructor(column) {
+    // column: どの列に落ちるか / hitMs: 中心が判定バー中央に届く時刻（playTimeMs と同じ基準）
+    constructor(column, hitMs) {
         this.column = column;
-        ({ x: this.x, width: this.width } = noteRect(column));
-        this.y = -Math.max(20, canvas.height * 0.025);
-        this.speed = fallingSpeed * FRAME_BASE; // px/秒（60fpsで旧仕様と同じ速さ）
+        this.hitMs = hitMs;
         this.hit = false;
         this.missed = false;
-        this.height = Math.max(20, canvas.height * 0.025);
     }
 
-    // 経過時間に応じてy座標を更新
-    update(dt) {
-        this.y += this.speed * dt;
+    // 今の中心の高さ（平面の座標。判定にはこれを使う）
+    get centerY() {
+        return barY - (this.hitMs - playTimeMs) / 1000 * fallingSpeed * FRAME_BASE;
+    }
 
-        // ヒットゾーンを通り過ぎた場合、ミス判定（判定調整ぶんずらして判定する）
-        if (!this.hit && !this.missed && this.y - judgeOffsetPx > hitZoneBottom) {
-            this.missed = true;
-            registerMiss();
-            judgeTexts.push(new JudgeText(this.x + this.width / 2, Math.min(hitZoneBottom, canvas.height - px(12)), 'MISS', 'gray')); // 判定範囲の下端が画面外でも文字は画面内に
-        }
+    // 今の上端の高さ
+    get topY() {
+        return this.centerY - noteHeight() / 2;
+    }
+
+    // 叩かれないまま判定範囲を通り過ぎたらミスにする（判定調整ぶんずらして判定する）
+    checkMiss() {
+        if (this.hit || this.missed || this.topY - judgeOffsetPx <= hitZoneBottom) return;
+        this.missed = true;
+        registerMiss();
+        judgeTexts.push(new JudgeText(this.column, hitZoneBottom, 'MISS', 'gray'));
     }
 
     draw() {
@@ -61,9 +66,10 @@ class Falling {
         if (this.missed) color = lc.missed;
         ctx.fillStyle = color;
         // 奥にあるほど小さく（中心の高さは判定に使う位置のまま）
-        const yc = screenY(this.y + this.height / 2);
-        const hh = this.height * Math.max(0.3, depthScale(yc));
-        quadPath(this.x, this.width, yc - hh / 2, yc + hh / 2);
+        const { x, width } = noteRect(this.column);
+        const yc = screenY(this.centerY);
+        const hh = noteHeight() * Math.max(0.3, depthScale(yc));
+        quadPath(x, width, yc - hh / 2, yc + hh / 2);
         ctx.fill();
     }
 }
@@ -75,11 +81,11 @@ function registerMiss() {
     combo = 0;
 }
 
-// 落下オブジェクトを生成
+// 時刻 hitMs に判定バーへ届くノーツを生成
 // ・同時押しON：設定した確率で、別々の2レーンに同時に落とす（レーンが2つ以上ある時のみ）
 // ・同じレーンの連続を許可：全レーンから完全ランダム
 // ・許可しない：直近2回の列と被らないように（列数が少ない場合は可能な範囲で避ける）
-function spawn() {
+function spawn(hitMs) {
     const all = [...Array(columns).keys()];
     const count = chordEnabled && columns >= 2 && Math.random() < chordRate ? 2 : 1;
     let pool = all;
@@ -95,7 +101,7 @@ function spawn() {
     }
     prevCols = lastCols;
     lastCols = cols;
-    for (const col of cols) fallingObjs.push(new Falling(col));
+    for (const col of cols) fallingObjs.push(new Falling(col, hitMs));
 }
 
 // メインループの開始・停止
@@ -120,30 +126,28 @@ function updateGame(now) {
     playTimeMs += dt * 1000;
     scheduleMetronome();
 
-    // 経過時間でノーツ生成（BPMのリズムが崩れないよう余りを持ち越す）
-    spawnTimer += dt * 1000;
-    while (spawnTimer >= spawnIntervalMs) {
-        spawnTimer -= spawnIntervalMs;
-        spawn();
+    // 判定バーに届くまでの時間が、画面上端からの落下時間になったノーツを生成
+    while (nextHitMs - playTimeMs <= travelTimeMs(fallingSpeed)) {
+        spawn(nextHitMs);
+        nextHitMs += spawnIntervalMs;
     }
 
     for (let i = 0; i < columns; i++) laneFlash[i] = Math.max(0, (laneFlash[i] || 0) - dt);
 
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.clearRect(0, 0, viewW, viewH);
     drawLanes();
 
     for (let i = fallingObjs.length - 1; i >= 0; i--) {
         const obj = fallingObjs[i];
-        obj.update(dt);
-        // オートプレイ：判定バーの中央に来たら自動で叩く
-        if (autoPlay && !obj.hit && !obj.missed && obj.y + obj.height / 2 >= hitZoneTop + hitZoneHeight / 2) {
-            obj.y = hitZoneTop + hitZoneHeight / 2 - obj.height / 2; // 描画が遅い環境で行き過ぎても、必ず中央（PERFECT）で叩く
+        // オートプレイ：判定バーの中央に来たら自動で叩く（描画が遅い環境で行き過ぎていても、必ず中央＝PERFECTで判定する）
+        if (autoPlay && !obj.hit && obj.hitMs <= playTimeMs) {
             obj.hit = true;
-            judgeHit(obj, obj.column);
+            judgeHit(obj, barY);
         }
+        obj.checkMiss();
         obj.draw();
         // 画面外に出たら削除（判定調整でミス判定がまだ済んでいないものは残す）
-        if (obj.y > canvas.height + 100 && (obj.hit || obj.missed)) fallingObjs.splice(i, 1);
+        if (obj.topY > viewH + 100 && (obj.hit || obj.missed)) fallingObjs.splice(i, 1);
     }
 
     drawHitZone();
@@ -167,7 +171,7 @@ function updateGame(now) {
         ctx.save();
         ctx.fillStyle = 'orange';
         ctx.textAlign = 'right';
-        ctx.fillText('AUTO', canvas.width - px(12), 56 + px(17)); // 右上の一時停止ボタンの下
+        ctx.fillText('AUTO', viewW - px(12), 56 + px(17)); // 右上の一時停止ボタンの下
         ctx.restore();
     }
 
@@ -179,10 +183,9 @@ function updateGame(now) {
     rafId = requestAnimationFrame(updateGame);
 }
 
-// 判定処理を行う関数
-function judgeHit(obj, col) {
-    const drawCenter = obj.y + obj.height / 2; // 画面上の位置（判定文字の表示用）
-    const objCenter = drawCenter - judgeOffsetPx; // 判定調整ぶんずらした位置で判定する
+// ノーツを叩いた時の判定（center: 叩いた時のノーツの中心の高さ）
+function judgeHit(obj, center) {
+    const objCenter = center - judgeOffsetPx; // 判定調整ぶんずらした位置で判定する
     let judge = null;
     let points = 0;
     let color = 'white';
@@ -205,9 +208,8 @@ function judgeHit(obj, col) {
         if (combo > maxCombo) maxCombo = combo;
     }
 
-    judgeTexts.push(new JudgeText(obj.x + obj.width / 2, Math.min(drawCenter, canvas.height - px(12)), judge, color));
+    judgeTexts.push(new JudgeText(obj.column, center, judge, color));
     score += points;
-    return judge !== 'MISS';
 }
 
 // キー入力イベント
@@ -244,8 +246,8 @@ document.addEventListener('pointerdown', e => {
     if (e.target.closest && e.target.closest('button')) return; // 一時停止ボタン等はそのまま押せるように
     const rect = canvas.getBoundingClientRect();
     const innerW = rect.width - canvas.clientLeft * 2; // 枠線を除いた表示幅
-    const x = (e.clientX - rect.left - canvas.clientLeft) * canvas.width / innerW;
-    if (x < 0 || x >= canvas.width) return;
+    const x = (e.clientX - rect.left - canvas.clientLeft) * viewW / innerW;
+    if (x < 0 || x >= viewW) return;
     e.preventDefault();
     hitLane(clamp(Math.floor(x / colWidth), 0, columns - 1));
 });
@@ -258,9 +260,9 @@ function hitLane(col) {
     for (const obj of fallingObjs) {
         if (!obj.hit && !obj.missed && obj.column === col) {
             // 判定バーから離れすぎているノーツは無視（ミスにしない・ノーツも消費しない）
-            if (obj.y + obj.height / 2 - judgeOffsetPx < earlyMissTop) break;
+            if (obj.centerY - judgeOffsetPx < earlyMissTop) break;
             obj.hit = true;
-            judgeHit(obj, col);
+            judgeHit(obj, obj.centerY);
             break;
         }
     }
@@ -284,19 +286,17 @@ function resetState() {
     judgeTexts.length = 0;
     lastCols = [];
     prevCols = [];
-    spawnTimer = 0;
     laneFlash = [];
     setPlayingUI(false);
     removeStatsChart();
     document.getElementById('pauseMenu').style.display = 'none';
 }
 
-// BPM指定時：最初のノーツがカウントイン後の拍の頭（ノーツ間隔のグリッド）で判定バーに届くよう、生成タイマーの初期値を決める
-function initialSpawnTimer() {
-    if (intervalMode !== 'bpm') return 0; // ms指定は従来通り
-    const travel = travelTimeMs(fallingSpeed, canvas.height);
-    const firstSpawnAt = ((-travel % spawnIntervalMs) + spawnIntervalMs) % spawnIntervalMs; // 開始から最初の生成までの時間
-    return spawnIntervalMs - firstSpawnAt; // spawnTimer がこの値から始まると firstSpawnAt 後に生成される
+// 最初のノーツが判定バーに届く時刻。BPM指定時は、開始後に上端から落ち始めて間に合う中で一番早い拍（ノーツ間隔のグリッド）にする
+function firstHitMs() {
+    const travel = travelTimeMs(fallingSpeed);
+    if (intervalMode === 'bpm') return Math.ceil(travel / spawnIntervalMs) * spawnIntervalMs;
+    return travel + spawnIntervalMs;
 }
 
 // ゲーム開始（設定値取得・初期化・カウントダウン）
@@ -316,7 +316,7 @@ function startGame() {
     startScreen.style.display = 'none';
     canvas.style.display = 'block';
     resizeCanvasVars(); // canvas表示後・列数確定後にサイズ再計算
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.clearRect(0, 0, viewW, viewH);
     isCountingDown = true;
     getAudio(); // ユーザー操作中に音声を有効化（ブラウザの自動再生制限対策）
     if (intervalMode === 'bpm') {
@@ -329,12 +329,12 @@ function startGame() {
 // プレイ開始（カウントダウン終了時）
 function beginPlay() {
     countdownTimers = [];
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.clearRect(0, 0, viewW, viewH);
     isCountingDown = false;
     gameStarted = true;
     setPlayingUI(true);
-    spawnTimer = initialSpawnTimer();
     playTimeMs = 0;
+    nextHitMs = firstHitMs();
     nextBeatIndex = 0;
     startLoop();
 }
@@ -386,7 +386,7 @@ function resumeGame() {
     isPaused = false;
     document.getElementById('pauseMenu').style.display = 'none';
     setPlayingUI(true);
-    startLoop(); // 生成タイマーの経過時間は保持される
+    startLoop();
 }
 
 // 最初からやり直し
@@ -398,7 +398,7 @@ function restartGame() {
 // スタート画面に戻る
 function backToStartScreen() {
     resetState();
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.clearRect(0, 0, viewW, viewH);
     startScreen.style.display = 'flex'; // CSSと同じflexに戻す
     canvas.style.display = 'none';
 }

@@ -1,0 +1,204 @@
+// ゲームの計算部分（リズム・判定・ノーツの出し方・キー設定）のテスト
+// 実行: node --test（追加のインストールは不要）
+// 画面の見た目は確認できないので、レイアウトや描画を変えた時はブラウザでも見る
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const ROOT = path.join(__dirname, '..');
+
+// 画面の部品（HTML要素や canvas の描画先）の代わり。何を呼んでも・読んでも自分を返し、数値としては 0 になる
+const dummy = new Proxy(function () {}, {
+    get: (_, key) => {
+        if (key === Symbol.toPrimitive) return () => 0;
+        if (key === Symbol.iterator) return () => [][Symbol.iterator]();
+        return dummy;
+    },
+    apply: () => dummy,
+    set: () => true
+});
+
+// index.html と同じファイルを同じ順番で読み込んだゲームを作る。戻り値の関数にコードを渡すと、ゲームの中で実行した結果を返す
+function loadGame({ width = 1280, height = 720 } = {}) {
+    const elements = {
+        gameCanvas: { style: {}, getContext: () => dummy }
+    };
+    const page = {
+        console,
+        innerWidth: width, innerHeight: height, scrollY: 0, devicePixelRatio: 1,
+        document: {
+            getElementById: id => elements[id] ?? dummy,
+            querySelector: () => dummy,
+            addEventListener() {},
+            body: dummy,
+            documentElement: { get clientWidth() { return page.innerWidth; } }
+        },
+        addEventListener() {},
+        matchMedia: () => ({ matches: false }),
+        getComputedStyle: () => dummy,
+        requestAnimationFrame: () => 1,
+        cancelAnimationFrame() {},
+        performance
+    };
+    page.window = page;
+    vm.createContext(page);
+    const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+    for (const [, src] of html.matchAll(/<script src="(js\/[^"]+)"/g)) {
+        vm.runInContext(fs.readFileSync(path.join(ROOT, src), 'utf8'), page, { filename: src });
+    }
+    return code => vm.runInContext(code, page);
+}
+
+// 設定を変数に直接入れて、プレイが始まった状態にする（音は鳴らさない）
+function startPlaying(run, settings = {}) {
+    const defaults = {
+        columns: 4, fallingSpeed: 6, intervalMode: 'bpm', bpm: 150, spawnIntervalMs: 200,
+        clearMode: 'combo', clearCombo: Infinity, clearScore: Infinity,
+        seEnabled: false, metronomeEnabled: false, comboOpacity: 1, depthEnabled: true, autoPlay: false,
+        chordEnabled: false, chordRate: 0.2, allowSameLane: false, judgeOffsetPx: 0, touchMode: false
+    };
+    for (const [name, value] of Object.entries({ ...defaults, ...settings })) {
+        run(`${name} = ${value === Infinity ? 'Infinity' : JSON.stringify(value)}`);
+    }
+    run('getAudio = () => null; resizeCanvasVars(); beginPlay();');
+}
+
+// fps の画面で、from 秒から to 秒まで動かす
+function play(run, fps, from, to) {
+    for (let f = Math.round(from * fps); f < to * fps; f++) run(`updateGame(${f * 1000 / fps})`);
+}
+
+// ===== リズム =====
+// 画面にあるノーツが、今の高さと速さから見て「いつ判定バーに届くか」（ms）
+const ARRIVALS = 'fallingObjs.map(o => playTimeMs + (barY - o.centerY) / (fallingSpeed * FRAME_BASE) * 1000)';
+
+for (const fps of [30, 60, 144]) {
+    for (const bpm of [97, 140, 173]) {
+        test(`BPM${bpm}・${fps}fps でも、ノーツは拍ぴったりに判定バーへ届く`, () => {
+            const run = loadGame();
+            const interval = 60000 / bpm / 2; // 8分音符
+            startPlaying(run, { bpm, spawnIntervalMs: interval });
+            for (let sec = 0; sec < 6; sec++) {
+                play(run, fps, sec, sec + 1);
+                for (const at of run(ARRIVALS)) {
+                    const beats = at / interval;
+                    assert.ok(Math.abs(beats - Math.round(beats)) * interval < 0.01, `${at}ms は拍からずれている`);
+                }
+            }
+        });
+    }
+}
+
+test('プレイ中に画面が回転しても、ノーツは抜けも重なりもなく同じ間隔で届く', () => {
+    const run = loadGame({ width: 375, height: 812 });
+    startPlaying(run, { autoPlay: true });
+    run('var hits = []; { const original = judgeHit; judgeHit = (o, y) => { hits.push(o.hitMs); original(o, y); }; }');
+    const rotate = (w, h) => run(`innerWidth = ${w}; innerHeight = ${h}; resizeCanvasVars();`);
+    play(run, 60, 0, 4);
+    rotate(812, 375);
+    play(run, 60, 4, 8);
+    rotate(375, 812);
+    play(run, 60, 8, 12);
+    const hits = run('hits');
+    assert.ok(hits.length > 50);
+    hits.slice(1).forEach((at, i) => assert.ok(Math.abs(at - hits[i] - 200) < 0.01, `${hits[i]}ms の次が ${at}ms`));
+});
+
+test('処理落ちしてもノーツが同じ高さに重ならない', () => {
+    const run = loadGame();
+    startPlaying(run, { spawnIntervalMs: 50 });
+    play(run, 10, 0, 5); // 1コマ100ms
+    const ys = run('fallingObjs.map(o => o.centerY)');
+    ys.slice(1).forEach((y, i) => assert.ok(Math.abs(ys[i] - y - 18) < 0.01)); // 50ms × 360px/秒
+});
+
+// ===== 判定 =====
+// ノーツを1つだけ出し、判定バーから offset px ずれた高さ（プラスは下）でそのレーンを押した時の結果
+function press(offset, settings) {
+    const run = loadGame();
+    startPlaying(run, settings);
+    run(`fallingObjs.length = 0; fallingObjs.push(new Falling(1, 5000)); playTimeMs = 5000 + ${offset} / (fallingSpeed * FRAME_BASE) * 1000; hitLane(1);`);
+    return { ...run('({ ...stats, score, combo, used: fallingObjs[0].hit })') };
+}
+
+test('判定は上から FAST 30%・PERFECT 40%・LATE 30%。範囲のすぐ上は MISS、もっと上は無視', () => {
+    const expected = [
+        [-161, null], [-159, 'miss'], [-81, 'miss'],
+        [-79, 'fast'], [-33, 'fast'], [-31, 'perfect'], [0, 'perfect'], [31, 'perfect'], [33, 'late'], [79, 'late'], [81, 'miss']
+    ];
+    for (const [offset, judge] of expected) {
+        const result = press(offset);
+        const counted = ['fast', 'perfect', 'late', 'miss'].filter(name => result[name] > 0);
+        assert.deepEqual(counted, judge ? [judge] : [], `${offset}px`);
+        assert.equal(result.used, judge !== null, `${offset}px`);
+        assert.equal(result.score, { perfect: 1, fast: 0.5, late: 0.5 }[judge] ?? 0, `${offset}px`);
+        assert.equal(result.combo, judge && judge !== 'miss' ? 1 : 0, `${offset}px`);
+    }
+});
+
+test('判定調整をプラスにすると、その分だけ遅く押しても PERFECT になる', () => {
+    assert.equal(press(50).late, 1);
+    assert.equal(press(50, { judgeOffsetPx: 40 }).perfect, 1);
+    assert.equal(press(-50, { judgeOffsetPx: 40 }).miss, 1);
+});
+
+test('押さなければ、判定範囲を通り過ぎた時に1回だけ MISS になる', () => {
+    const run = loadGame();
+    startPlaying(run);
+    run('nextHitMs = Infinity; fallingObjs.push(new Falling(0, 1000)); combo = 7;');
+    play(run, 60, 0, 1.2);
+    assert.equal(run('missCount'), 0);
+    play(run, 60, 1.2, 4);
+    assert.deepEqual(run('[missCount, stats.miss, combo, fallingObjs.length]').join(), '1,1,0,0');
+});
+
+test('オートプレイは、速い落下で処理落ちしても全部 PERFECT', () => {
+    const run = loadGame();
+    startPlaying(run, { autoPlay: true, fallingSpeed: 20 });
+    play(run, 10, 0, 10);
+    const stats = run('stats');
+    assert.ok(stats.perfect > 40);
+    assert.equal(stats.fast + stats.late + stats.miss, 0);
+});
+
+// ===== ノーツの出し方 =====
+for (let columns = 1; columns <= 8; columns++) {
+    test(`${columns}レーン：ノーツは必ずレーンの中に出て、同時押しは別々のレーン、連続するレーンは避ける`, () => {
+        const run = loadGame();
+        startPlaying(run, { columns, chordEnabled: true, chordRate: 0.5 });
+        let last = [], before = [];
+        for (let i = 0; i < 300; i++) {
+            run('fallingObjs.length = 0; spawn(0);');
+            const lanes = [...run('fallingObjs.map(o => o.column)')];
+            assert.ok(lanes.length === 1 || (lanes.length === 2 && lanes[0] !== lanes[1]));
+            assert.ok(lanes.every(c => Number.isInteger(c) && c >= 0 && c < columns));
+            if (columns >= 4) assert.ok(!lanes.some(c => last.includes(c)), '直前と同じレーン');
+            if (columns >= 6) assert.ok(!lanes.some(c => before.includes(c)), '2つ前と同じレーン');
+            [before, last] = [last, lanes];
+        }
+    });
+}
+
+// ===== キー設定 =====
+test('キー設定はまとめ書き・区切り・全角・名前・別名のどれでも読める', () => {
+    const run = loadGame();
+    const codes = text => run(`parseKeys(${JSON.stringify(text)})`);
+    for (const text of ['DFJK', 'd,f,j,k', 'D F J K', 'Ｄ、Ｆ、Ｊ、Ｋ']) {
+        assert.equal(codes(text).codes.join(), 'KeyD,KeyF,KeyJ,KeyK', text);
+        assert.equal(codes(text).error, '', text);
+    }
+    assert.equal(codes('D F Space J K').codes.join(), 'KeyD,KeyF,Space,KeyJ,KeyK');
+    assert.equal(codes('LShift ← numpad1 ;').codes.join(), 'ShiftLeft,ArrowLeft,Numpad1,Semicolon');
+});
+
+test('使えないキー設定にはエラーが出る', () => {
+    const run = loadGame();
+    const error = text => run(`parseKeys(${JSON.stringify(text)}).error`);
+    assert.match(error(''), /1つ以上/);
+    assert.match(error('DFP'), /一時停止用/);
+    assert.match(error('DFD'), /重複/);
+    assert.match(error('Shfit'), /使えないキー/);
+});

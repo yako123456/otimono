@@ -3,16 +3,19 @@
 // キャンバス・描画コンテキストの取得
 const canvas = document.getElementById('gameCanvas');
 const ctx = canvas.getContext('2d');
+
+// ゲーム内の座標系の大きさ（px）。canvas の表示サイズ（枠線を含まない）と同じ
+let viewW = 0, viewH = 0;
 let colWidth = 0; // 1列の幅
 
 // 判定ゾーンの変数
+let barY = 0; // 判定バー中央の高さ
 let hitZoneTop, hitZoneBottom, hitZoneHeight;
 let fastZoneTop, fastZoneBottom, goodZoneTop, goodZoneBottom, lateZoneTop, lateZoneBottom;
 let earlyMissTop; // これより上（判定バーから離れすぎ）にあるノーツは、キーを押しても無視する（ミスにしない）
 
 const CANVAS_MAX_W = 600; // canvasの最大幅（縦横比3:4なので最大高さ800）
 const CANVAS_BORDER = 2; // 枠線の太さ（style.cssと合わせる）
-const WRAP_MARGIN_TOP = 12; // #gameWrap の上マージン（CSSから取れない時の予備）
 const BOTTOM_GAP = 12; // 画面下の余白
 const WIDE_MAX_H = 600; // 横長でこの高さ以下の画面（スマホの横向きなど）は横に広いレイアウトにする
 const WIDE_LANE_W = 140; // 横に広いレイアウトでの1レーンの目安の幅（px）
@@ -36,11 +39,10 @@ function fitCanvas() {
     const header = document.querySelector('body > p'); // 「Pキー・Escキーで停止／再開」の行
     const headerBottom = header ? header.getBoundingClientRect().bottom + window.scrollY : 0;
     const border2 = CANVAS_BORDER * 2;
-    const wrap = document.getElementById('gameWrap');
-    const marginTop = wrap ? parseFloat(getComputedStyle(wrap).marginTop) : NaN;
+    const marginTop = parseFloat(getComputedStyle(document.getElementById('gameWrap')).marginTop);
     const wide = isWideLayout();
     const bottomGap = wide ? 4 : BOTTOM_GAP;
-    const availH = window.innerHeight - headerBottom - (Number.isFinite(marginTop) ? marginTop : WRAP_MARGIN_TOP) - bottomGap - border2;
+    const availH = window.innerHeight - headerBottom - marginTop - bottomGap - border2;
     const screenW = document.documentElement.clientWidth - 16 - border2;
     const availW = Math.min(CANVAS_MAX_W, screenW);
     let w = Math.min(availW, availH * 3 / 4);
@@ -57,27 +59,17 @@ function fitCanvas() {
 }
 
 // 画面サイズに合わせてcanvasサイズ・各種値を更新
+// ノーツと判定文字の位置は、描くたびに barY と colWidth から計算するので、ここで動かし直す必要はない
 function resizeCanvasVars() {
-    const oldW = canvas.width, oldH = canvas.height;
-    const { w, h } = fitCanvas();
+    ({ w: viewW, h: viewH } = fitCanvas());
     // 描画解像度 = 表示サイズ（枠線を含まない）にしてにじみを防ぐ
-    if (canvas.width !== w) canvas.width = w;
-    if (canvas.height !== h) canvas.height = h;
-    colWidth = canvas.width / columns;
-
-    // プレイ中にサイズが変わった場合、ノーツの横位置・幅は新しいレーン幅で計算し直し、縦位置と判定文字は比率で合わせる
-    if (oldW > 0 && oldH > 0 && (oldW !== w || oldH !== h)) {
-        const rx = w / oldW, ry = h / oldH;
-        for (const o of fallingObjs) {
-            ({ x: o.x, width: o.width } = noteRect(o.column));
-            o.y *= ry; o.height *= ry;
-        }
-        for (const t of judgeTexts) { t.x *= rx; t.y *= ry; }
-    }
+    if (canvas.width !== viewW) canvas.width = viewW;
+    if (canvas.height !== viewH) canvas.height = viewH;
+    colWidth = viewW / columns;
 
     // 判定ゾーンの計算
     // 判定バーの中央を画面下から barFromBottom() の位置に置き、上下に HIT_ZONE_HALF ずつの判定範囲
-    const barY = canvas.height - barFromBottom();
+    barY = viewH - barFromBottom();
     hitZoneBottom = barY + HIT_ZONE_HALF;
     hitZoneTop = barY - HIT_ZONE_HALF;
     hitZoneHeight = hitZoneBottom - hitZoneTop;
@@ -94,49 +86,45 @@ function resizeCanvasVars() {
     earlyMissTop = hitZoneTop - hitZoneHeight * 0.5;
 }
 
-// ===== 速度の目安計算 =====
-// 画面上のcanvasの高さ（fitCanvas() で設定した表示サイズ。非表示中でも取得できる）
-function measureCanvasHeight() {
-    return parseFloat(canvas.style.height) || canvas.height;
+// ノーツ（と判定バー）の高さ
+function noteHeight() {
+    return Math.max(20, viewH * 0.025);
 }
 
 // ノーツが画面上端から判定バー中央に届くまでの時間（ms）
-function travelTimeMs(speed, h) {
-    const noteH = Math.max(20, h * 0.025);
-    const dist = (h - barFromBottom()) + noteH / 2; // ノーツ中心(-noteH/2) → 判定バー中央
+function travelTimeMs(speed) {
+    const dist = barY + noteHeight() / 2; // ノーツ中心(-高さ/2) → 判定バー中央
     return dist / (speed * FRAME_BASE) * 1000;
 }
 
 // canvas内の文字サイズ・位置を画面幅に合わせて縮める（幅360px以上は等倍、それ未満は最小0.6倍まで縮小）
 function px(n) {
-    return Math.round(n * clamp(canvas.width / 360, 0.6, 1));
+    return Math.round(n * clamp(viewW / 360, 0.6, 1));
 }
 
-// 判定テキストのクラス
+// 判定テキスト（叩いた高さから上に流れて消える）
 class JudgeText {
-    constructor(x, y, text, color) {
-        this.x = x;
-        this.y = y;
+    constructor(column, y, text, color) {
+        this.column = column;
+        this.fromBar = Math.min(y, viewH - px(12)) - barY; // 判定バーからの高さ（判定範囲の下端が画面外でも、文字は画面内に出す）
         this.text = text;
         this.color = color;
-        this.alpha = 1.0;
         this.life = 1.0; // 1秒表示（旧: 60フレーム）
     }
 
     update(dt) {
-        this.y -= 1 * FRAME_BASE * dt; // 上に移動
+        this.fromBar -= 1 * FRAME_BASE * dt; // 上に移動
         this.life -= dt;
-        this.alpha = Math.max(0, this.life);
     }
 
     draw() {
         ctx.save();
-        ctx.globalAlpha = this.alpha;
+        ctx.globalAlpha = Math.max(0, this.life);
         ctx.fillStyle = this.color;
         ctx.font = `${px(20)}px sans-serif`;
         ctx.textAlign = 'center';
-        const sy = screenY(this.y);
-        ctx.fillText(this.text, projX(this.x, sy), sy);
+        const sy = screenY(barY + this.fromBar);
+        ctx.fillText(this.text, projX((this.column + 0.5) * colWidth, sy), sy);
         ctx.restore();
     }
 }
@@ -164,7 +152,6 @@ const DEPTH_V_STRENGTH = 0.6;
 // 判定バーの位置と画面上端は動かさず、その間を遠近法の式で詰める。判定バーより下はバーでの速さのまま直線で延ばす
 function screenY(y) {
     if (!depthEnabled) return y;
-    const barY = hitZoneTop + hitZoneHeight / 2;
     const T = DEPTH_V_STRENGTH;
     if (y >= barY) return barY + (y - barY) / T;
     const z = 1 + (barY - y) * (1 / T - 1) / barY; // 奥行き（判定バー=1、画面上端=1/T）
@@ -174,13 +161,12 @@ function screenY(y) {
 // 高さ y での横幅の倍率
 function depthScale(y) {
     if (!depthEnabled) return 1;
-    const barY = hitZoneTop + hitZoneHeight / 2;
     return DEPTH_TOP_SCALE + (1 - DEPTH_TOP_SCALE) * (y / barY);
 }
 
 // 平面の x 座標を、高さ y での画面上の x 座標に変換（画面中央を中心に縮める）
 function projX(x, y) {
-    const cx = canvas.width / 2;
+    const cx = viewW / 2;
     return cx + (x - cx) * depthScale(y);
 }
 
@@ -196,9 +182,8 @@ function quadPath(x, w, y1, y2) {
 
 // レーン背景を描画
 function drawLanes() {
-    const H = canvas.height;
     for (let i = 0; i < columns; i++) {
-        quadPath(i * colWidth, colWidth, 0, H);
+        quadPath(i * colWidth, colWidth, 0, viewH);
         ctx.fillStyle = laneColor(i).lane;
         ctx.fill();
         // 押したレーンを一瞬光らせる
@@ -217,7 +202,7 @@ function drawLanes() {
         const off = depthEnabled ? 0 : 0.5; // 平面の時は1px線をくっきり描く
         ctx.beginPath();
         ctx.moveTo(depthEnabled ? projX(x, 0) : Math.round(x) + off, 0);
-        ctx.lineTo(depthEnabled ? projX(x, H) : Math.round(x) + off, H);
+        ctx.lineTo(depthEnabled ? projX(x, viewH) : Math.round(x) + off, viewH);
         ctx.stroke();
     }
 }
@@ -236,9 +221,7 @@ function drawHitZone() {
     for (let i = 0; i < columns; i++) {
         ctx.fillStyle = laneColor(i).hit;
         const { x, width } = noteRect(i);
-        const height = Math.max(20, canvas.height * 0.025);
-        const y = hitZoneTop + hitZoneHeight / 2 - height / 2;
-        quadPath(x, width, y, y + height);
+        quadPath(x, width, barY - noteHeight() / 2, barY + noteHeight() / 2);
         ctx.fill();
         ctx.stroke();
     }
@@ -252,20 +235,20 @@ function drawCombo() {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.font = `bold ${px(48)}px sans-serif`;
-    ctx.fillText(String(combo), canvas.width / 2, canvas.height * 0.35);
+    ctx.fillText(String(combo), viewW / 2, viewH * 0.35);
     ctx.font = `${px(20)}px sans-serif`;
-    ctx.fillText('COMBO', canvas.width / 2, canvas.height * 0.35 + px(38));
+    ctx.fillText('COMBO', viewW / 2, viewH * 0.35 + px(38));
     ctx.restore();
 }
 
 // カウントダウン用の大きい文字を描画
 function drawCountText(text) {
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.clearRect(0, 0, viewW, viewH);
     ctx.fillStyle = 'white';
     ctx.font = `${px(80)}px sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(text, canvas.width / 2, canvas.height / 2);
+    ctx.fillText(text, viewW / 2, viewH / 2);
     ctx.textAlign = 'start';
     ctx.textBaseline = 'alphabetic';
 }
