@@ -104,13 +104,15 @@ function px(n) {
     return Math.round(n * clamp(viewW / 360, 0.6, 1));
 }
 
+// 判定の種類と色（リザルト画面の表も、この順番と色で出す）
+const JUDGE_COLORS = { FAST: 'cyan', PERFECT: 'yellow', LATE: 'red', MISS: 'gray' };
+
 // 判定テキスト（叩いた高さから上に流れて消える）
 class JudgeText {
-    constructor(column, y, text, color) {
+    constructor(column, y, judge) {
         this.column = column;
         this.fromBar = Math.min(y, viewH - px(12)) - barY; // 判定バーからの高さ（判定範囲の下端が画面外でも、文字は画面内に出す）
-        this.text = text;
-        this.color = color;
+        this.judge = judge;
         this.life = 1.0; // 1秒表示（旧: 60フレーム）
     }
 
@@ -122,11 +124,11 @@ class JudgeText {
     draw() {
         ctx.save();
         ctx.globalAlpha = Math.max(0, this.life);
-        ctx.fillStyle = this.color;
+        ctx.fillStyle = JUDGE_COLORS[this.judge];
         ctx.font = `${px(20)}px sans-serif`;
         ctx.textAlign = 'center';
         const sy = screenY(barY + this.fromBar);
-        ctx.fillText(this.text, projX((this.column + 0.5) * colWidth, sy), sy);
+        ctx.fillText(this.judge, projX((this.column + 0.5) * colWidth, sy), sy);
         ctx.restore();
     }
 }

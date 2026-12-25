@@ -367,18 +367,31 @@ body.playing {
     font-size: clamp(13px, 5cqw, 26px);
     line-height: 1.5;
 }
-#resultChartBox {
-    position: relative;
+/* 判定ごとの回数：名前・棒・回数 */
+#judgeCounts {
     width: 100%;
     max-width: 420px;
-    height: clamp(100px, 30cqh, 220px);
-    flex-shrink: 1;
-    min-height: 100px;
-    background: rgba(0, 0, 0, 0.8);
-    border: 2px solid #fff;
-    border-radius: 10px;
-    padding: 6px;
-    box-sizing: border-box;
+    border-spacing: 10px 0;
+    font-size: clamp(13px, 4cqw, 18px);
+    line-height: 1.6;
+}
+#judgeCounts th {
+    width: 0; /* 文字の幅だけ取り、残りを棒に使う */
+    text-align: left;
+    font-weight: normal;
+}
+#judgeCounts td > div { /* 棒 */
+    height: 10px;
+    border-radius: 0 4px 4px 0;
+}
+#judgeCounts td:nth-child(2) {
+    background: linear-gradient(#333, #333) center / 100% 10px no-repeat; /* 全体の長さ */
+}
+#judgeCounts td:last-child {
+    width: 0;
+    text-align: right;
+    font-weight: bold;
+    font-variant-numeric: tabular-nums;
 }
 .result-buttons {
     display: flex;

@@ -61,7 +61,7 @@ class Falling {
         if (this.hit || this.missed || this.topY - judgeOffsetPx <= hitZoneBottom) return;
         this.missed = true;
         registerMiss();
-        judgeTexts.push(new JudgeText(this.column, hitZoneBottom, 'MISS', 'gray'));
+        judgeTexts.push(new JudgeText(this.column, hitZoneBottom, 'MISS'));
     }
 
     draw() {
@@ -174,19 +174,18 @@ function advanceGame(dt) {
 // ノーツを叩いた時の判定（center: 叩いた時のノーツの中心の高さ）
 function judgeHit(obj, center) {
     const objCenter = center - judgeOffsetPx; // 判定調整ぶんずらした位置で判定する
-    let judge = null;
+    let judge;
     let points = 0;
-    let color = 'white';
 
     if (objCenter >= fastZoneTop && objCenter <= fastZoneBottom) {
-        judge = 'FAST'; points = 0.5; color = 'cyan'; stats.fast++;
+        judge = 'FAST'; points = 0.5; stats.fast++;
     } else if (objCenter >= goodZoneTop && objCenter <= goodZoneBottom) {
-        judge = 'PERFECT'; points = 1; color = 'yellow'; stats.perfect++;
+        judge = 'PERFECT'; points = 1; stats.perfect++;
     } else if (objCenter >= lateZoneTop && objCenter <= lateZoneBottom) {
-        judge = 'LATE'; points = 0.5; color = 'red'; stats.late++;
+        judge = 'LATE'; points = 0.5; stats.late++;
     } else {
         // ヒットゾーン外での入力はミス
-        judge = 'MISS'; points = 0; color = 'gray';
+        judge = 'MISS';
         registerMiss();
     }
 
@@ -196,7 +195,7 @@ function judgeHit(obj, center) {
         if (combo > maxCombo) maxCombo = combo;
     }
 
-    judgeTexts.push(new JudgeText(obj.column, center, judge, color));
+    judgeTexts.push(new JudgeText(obj.column, center, judge));
     score += points;
 }
 
@@ -284,7 +283,7 @@ function resetState() {
     prevCols = [];
     laneFlash = [];
     setPlayingUI(false);
-    removeStatsChart();
+    hideResult();
     document.getElementById('pauseMenu').style.display = 'none';
 }
 

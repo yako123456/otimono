@@ -27,7 +27,8 @@ function loadGame({ width = 1280, height = 720 } = {}) {
     const listeners = {};
     const addEventListener = (type, listener) => { (listeners[type] ??= []).push(listener); };
     const elements = {
-        gameCanvas: { style: {}, getContext: () => dummy }
+        gameCanvas: { style: {}, getContext: () => dummy },
+        judgeCounts: {}
     };
     const page = {
         console,
@@ -295,6 +296,13 @@ test('オートプレイは、速い落下で処理落ちしても全部 PERFECT
     const stats = run('stats');
     assert.ok(stats.perfect > 40);
     assert.equal(stats.fast + stats.late + stats.miss, 0);
+});
+
+test('リザルトの表には、FAST・PERFECT・LATE・MISS の順に回数が出る', () => {
+    const run = loadGame();
+    run('Object.assign(stats, { fast: 3, perfect: 14, late: 0, miss: 1 }); showJudgeCounts();');
+    const rows = run("document.getElementById('judgeCounts').innerHTML").match(/<tr>.*?<\/tr>/g);
+    assert.deepEqual(rows.map(row => row.replace(/<[^>]+>/g, ' ').trim().split(/\s+/).join()), ['FAST,3', 'PERFECT,14', 'LATE,0', 'MISS,1']);
 });
 
 // ===== キー入力 =====

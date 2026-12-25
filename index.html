@@ -5,7 +5,6 @@
     <title>落ち物ゲー</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="stylesheet" href="style.css" />
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/3.9.1/chart.min.js"></script>
     <!-- js ファイルを読み込めなかった時は、画面上部に警告を出す（置き忘れやフォルダ違いに気づけるように） -->
     <script>
         window.addEventListener('error', function (e) {
@@ -44,7 +43,7 @@
                 <div>ミス回数: <span id="resultMiss">0</span></div>
                 <div>最大コンボ: <span id="resultMaxCombo">0</span></div>
             </div>
-            <div id="resultChartBox"><canvas id="statsChart"></canvas></div>
+            <table id="judgeCounts" aria-label="判定ごとの回数"></table>
             <div class="result-buttons">
                 <button id="resultRetryBtn" class="btn-primary">もう一度<span class="for-keys">（Space）</span></button>
                 <button id="resultBackBtn">スタート画面に戻る</button>
