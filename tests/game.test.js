@@ -297,6 +297,22 @@ test('オートプレイは、速い落下で処理落ちしても全部 PERFECT
     assert.equal(stats.fast + stats.late + stats.miss, 0);
 });
 
+// ===== キー入力 =====
+test('Space でスタートする。入力中と、Tabキーで選んだボタンの上では、その欄の操作を優先する', () => {
+    const run = loadGame();
+    run('var starts = 0; startGame = () => { starts++; };');
+    const startsOn = (tagName, type) => {
+        const before = run('starts');
+        run.fire('keydown', { code: 'Space', target: { tagName, type }, preventDefault() {} });
+        return run('starts') > before;
+    };
+    assert.deepEqual([startsOn('BODY'), startsOn('INPUT', 'number'), startsOn('INPUT', 'text'), startsOn('SELECT')], [true, false, false, false]);
+    run.fire('pointerdown', { target: {} }); // マウスで押した後
+    assert.deepEqual([startsOn('INPUT', 'checkbox'), startsOn('INPUT', 'radio'), startsOn('BUTTON')], [true, true, true]);
+    run.fire('keydown', { code: 'Tab', target: {} }); // Tabキーで移動した後
+    assert.deepEqual([startsOn('INPUT', 'checkbox'), startsOn('BUTTON'), startsOn('SUMMARY'), startsOn('BODY')], [false, false, false, true]);
+});
+
 // ===== ノーツの出し方 =====
 for (let columns = 1; columns <= 8; columns++) {
     test(`${columns}レーン：ノーツは必ずレーンの中に出て、同時押しは別々のレーン、連続するレーンは避ける`, () => {

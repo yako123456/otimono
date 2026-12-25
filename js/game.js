@@ -200,9 +200,21 @@ function judgeHit(obj, center) {
     score += points;
 }
 
+// 設定欄やボタンを Tab キーで選んでいるか（マウスやタッチで押したら false に戻る）
+let usingTabKey = false;
+document.addEventListener('pointerdown', () => { usingTabKey = false; }, true);
+
+// Space を、スタートではなく今いる欄の操作（文字の入力、ボタンを押す、チェックの切り替え）に使うか。
+// マウスで押しただけのボタンやチェックでは、もう一度押す操作にせずスタートする
+function isSpaceForControl({ tagName, type }) {
+    if (tagName === 'SELECT' || (tagName === 'INPUT' && !['checkbox', 'radio', 'range'].includes(type))) return true;
+    return usingTabKey && ['INPUT', 'BUTTON', 'SUMMARY'].includes(tagName);
+}
+
 // キー入力イベント
 document.addEventListener('keydown', e => {
     if (keyCapture) return; // 「キーを押して設定」中は別の処理で受け取る
+    if (e.code === 'Tab') usingTabKey = true;
     // P・Esc：プレイ中なら一時停止、一時停止中なら再開（押しっぱなしでの連続切替は無視）
     if ((e.code === 'KeyP' || e.code === 'Escape') && gameStarted) {
         if (e.repeat) return;
@@ -211,9 +223,7 @@ document.addEventListener('keydown', e => {
     }
     if (isPaused) return;
     if (!gameStarted && e.code === 'Space') {
-        // 設定欄に入力中のスペースではスタートしない
-        const tag = e.target && e.target.tagName;
-        if (tag === 'INPUT' || tag === 'SELECT' || tag === 'BUTTON') return;
+        if (isSpaceForControl(e.target)) return;
         e.preventDefault();
         if (isResultShown && performance.now() < resultUnlockAt) return; // クリア直後の押しっぱなし・連打ではやり直さない
         startGame();
