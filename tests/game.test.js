@@ -327,6 +327,13 @@ test('キー設定はまとめ書き・区切り・全角・名前・別名の�
     assert.equal(codes('LShift ← numpad1 ;').codes.join(), 'ShiftLeft,ArrowLeft,Numpad1,Semicolon');
 });
 
+test('ゲーム画面には、キーの名前を短くして出す', () => {
+    const run = loadGame();
+    const labels = text => run(`parseKeys(${JSON.stringify(text)}).codes.map(codeToLabel).join()`);
+    assert.equal(labels('D 5 ; Space'), 'D,5,;,Space');
+    assert.equal(labels('← ↓ LShift RCtrl numpad1 NumpadEnter'), '←,↓,左Shift,右Ctrl,Num1,NumEnter');
+});
+
 test('使えないキー設定にはエラーが出る', () => {
     const run = loadGame();
     const error = text => run(`parseKeys(${JSON.stringify(text)}).error`);

@@ -6,6 +6,7 @@ const configForm = document.getElementById('configForm');
 // ゲーム設定用の変数（スタート時に readConfig() で設定欄の値が入る）
 let columns = 4; // 列数（キー数に応じて変化。スタート前の画面サイズの計算にも使う）
 let keyMap = {}; // キー→列番号
+let keyLabels = []; // 列ごとの、ゲーム画面に出すキーの名前（タッチ操作の時は空）
 let fallingSpeed; // 落下速度（60fps換算で1フレームあたりのpx。内部では px/秒 = fallingSpeed * 60）
 let spawnIntervalMs; // 落下間隔（ms）。BPM指定時はBPMとノーツ間隔から計算
 let clearMode; // クリア条件（'combo' or 'score'）
@@ -202,6 +203,13 @@ function codeToName(code) {
     if (ch) return ch;
     return NAMED_CODES.includes(code) ? code : null;
 }
+// code → ゲーム画面に出す短い表記
+function codeToLabel(code) {
+    return codeToName(code)
+        .replace(/^Arrow(Left|Right|Up|Down)$/, (_, dir) => ({ Left: '←', Right: '→', Up: '↑', Down: '↓' })[dir])
+        .replace(/^(Shift|Control|Alt)(Left|Right)$/, (_, key, side) => (side === 'Left' ? '左' : '右') + key.replace('Control', 'Ctrl'))
+        .replace(/^Numpad/, 'Num');
+}
 
 // キー設定を解析して { codes, error } を返す（全角文字も可）
 function parseKeys(str) {
@@ -319,6 +327,7 @@ function readConfig({ touch, codes, lanes }) {
     touchMode = touch;
     columns = lanes;
     keyMap = Object.fromEntries(codes.map((code, i) => [code, i]));
+    keyLabels = codes.map(codeToLabel);
 
     fallingSpeed = numberValue('speedConfig');
     intervalMode = radioValue('intervalMode');

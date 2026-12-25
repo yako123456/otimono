@@ -210,6 +210,23 @@ function drawLanes() {
     }
 }
 
+// 判定バーの下に、各レーンのキーを描く（タッチ操作の時は keyLabels が空なので出ない）
+function drawKeyLabels() {
+    const y = barY + barFromBottom() / 2;
+    ctx.save();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    keyLabels.forEach((label, i) => {
+        // 奥行きありでは両端のレーンが画面の外まで広がるので、見えている部分の中央に置く
+        const left = Math.max(0, projX(i * colWidth, y));
+        const right = Math.min(viewW, projX((i + 1) * colWidth, y));
+        ctx.font = `bold ${px(label.length > 1 ? 16 : 22)}px sans-serif`;
+        ctx.fillText(label, (left + right) / 2, y, (right - left) * 0.9); // 収まらない名前は横に縮める
+    });
+    ctx.restore();
+}
+
 // レーン内のノーツ横位置と幅（左右の余白はレーン幅の15%、最大20px。レーン数が多くても幅は必ず正になる）
 function noteRect(column) {
     const pad = Math.min(20, colWidth * 0.15);
@@ -274,6 +291,7 @@ function drawCountdown(text) {
 function drawScene() {
     ctx.clearRect(0, 0, viewW, viewH);
     drawLanes();
+    drawKeyLabels();
     for (let i = fallingObjs.length - 1; i >= 0; i--) fallingObjs[i].draw(); // 先に届くノーツを手前（上）に重ねる
     drawHitZone();
     // 再開時のカウントダウン中は、数字が並んで紛らわしいのでコンボを出さない
