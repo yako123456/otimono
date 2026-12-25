@@ -6,6 +6,10 @@ window.addEventListener('resize', () => {
     if (gameStarted) drawScene(); // canvas は大きさを変えると消えるので、一時停止中でも描き直す
 });
 
+// 別のタブやアプリに切り替わったら自動で一時停止する（見えない・キーが届かないまま進むのを防ぐ）
+document.addEventListener('visibilitychange', () => { if (document.hidden) pauseGame(); });
+window.addEventListener('blur', () => { if (!autoPlay) pauseGame(); }); // オートプレイは、見えている間は続ける
+
 document.getElementById('startBtn').onclick = startGame;
 document.getElementById('loadLastBtn').onclick = applyLastConfig;
 document.getElementById('keyCaptureBtn').onclick = () => { if (keyCapture) endKeyCapture(true); else startKeyCapture(); };

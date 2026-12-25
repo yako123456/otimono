@@ -232,6 +232,22 @@ test('カウントダウン中に止めて再開すると、カウントダウ�
     }
 });
 
+test('別のタブやアプリに切り替わると自動で一時停止する。オートプレイは、見えている間は続ける', () => {
+    const run = loadGame();
+    run.fire('blur');
+    assert.equal(run('isPaused'), false, 'スタート画面では何もしない');
+    startPlaying(run);
+    run.fire('blur');
+    assert.equal(run('isPaused'), true);
+    startPlaying(run, { autoPlay: true });
+    run('isPaused = false');
+    run.fire('blur');
+    assert.equal(run('isPaused'), false);
+    run('document.hidden = true');
+    run.fire('visibilitychange');
+    assert.equal(run('isPaused'), true);
+});
+
 // ===== 判定 =====
 // ノーツを1つだけ出し、判定バーから offset px ずれた高さ（プラスは下）でそのレーンを押した時の結果
 function press(offset, settings) {
