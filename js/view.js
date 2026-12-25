@@ -266,7 +266,7 @@ function drawHud() {
     ctx.fillStyle = 'white';
     ctx.font = `${px(17)}px sans-serif`;
     ctx.textAlign = 'start';
-    ctx.fillText(`Score: ${score}`, px(12), px(26));
+    ctx.fillText(clearMode === 'score' ? `Score: ${score} / ${clearScore}` : `Score: ${score}`, px(12), px(26));
     ctx.fillText(`Miss: ${missCount}`, px(12), px(47));
     ctx.fillText(clearMode === 'combo' ? `Combo: ${combo} / ${clearCombo}` : `Combo: ${combo}`, px(12), px(68));
     if (autoPlay) {
